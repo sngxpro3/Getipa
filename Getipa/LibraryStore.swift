@@ -16,6 +16,38 @@ final class LibraryStore: ObservableObject {
     private init() {
         downloads = Self.load([DownloadedItem].self, file: "downloads.json") ?? []
         tracked = Self.load([TrackedItem].self, file: "tracked.json") ?? []
+        ensureSelfTracked()
+    }
+
+    /// Getipa 默认监控自己（sngxpro3/Getipa），无需用户任何操作：
+    /// 启动时确保监控列表里有自身条目，已知版本以当前 Bundle 版本为准；
+    /// 自身条目不可暂停、不可取消（见 togglePause / removeTracked 的守卫）。
+    private func ensureSelfTracked() {
+        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0.3"
+        let currentTag = "v\(version)"
+        if let index = tracked.firstIndex(where: { $0.isSelf }) {
+            var changed = false
+            if tracked[index].isPaused {
+                tracked[index].isPaused = false
+                changed = true
+            }
+            // App 已升级到新版时，已知版本随之前进，避免误报「有更新」。
+            if TagCompare.isUpdate(latest: currentTag, known: tracked[index].knownTag) {
+                tracked[index].knownTag = currentTag
+                changed = true
+            }
+            if changed { persistTracked() }
+        } else {
+            tracked.insert(TrackedItem(
+                owner: "sngxpro3", repo: "Getipa", repoFullName: "sngxpro3/Getipa",
+                avatarURL: nil, isFavorite: false,
+                knownTag: currentTag, knownAssetName: nil, knownDigest: nil,
+                latestTag: nil, latestAssetName: nil, latestAssetURL: nil,
+                latestAssetSize: nil, latestDigest: nil, latestPublishedAt: nil,
+                lastCheckedAt: nil, isPaused: false
+            ), at: 0)
+            persistTracked()
+        }
     }
 
     // MARK: - 路径与持久化
@@ -95,7 +127,7 @@ final class LibraryStore: ObservableObject {
         if let index = tracked.firstIndex(where: { $0.id == key }) {
             tracked[index].isFavorite.toggle()
             // 取消收藏且从未下载过、也没有待处理更新时，移除监控记录
-            if !tracked[index].isFavorite,
+            if !tracked[index].isFavorite, !tracked[index].isSelf,
                !downloads.contains(where: { $0.repoFullName.lowercased() == key }) {
                 tracked.remove(at: index)
             }
@@ -154,7 +186,9 @@ final class LibraryStore: ObservableObject {
     }
 
     var favorites: [TrackedItem] { tracked.filter { $0.isFavorite } }
-    var updatesAvailable: [TrackedItem] { tracked.filter { $0.hasUpdate } }
+    /// 有更新且未暂停的项目（暂停的不进「有更新」区、不计角标）。
+    var updatesAvailable: [TrackedItem] { tracked.filter { $0.hasUpdate && !$0.isPaused } }
+    var pausedCount: Int { tracked.filter { $0.isPaused }.count }
 
     /// 用户已把新版转入 LCSign（或手动忽略）后，把已知版本推进到最新。
     func markUpdateHandled(_ item: TrackedItem) {
@@ -166,8 +200,20 @@ final class LibraryStore: ObservableObject {
         persistTracked()
     }
 
+    /// 取消监控已改为暂停/恢复切换；此方法仅作内部兜底，
+    /// 且永不移除 Getipa 自身的默认监控条目。
     func removeTracked(_ item: TrackedItem) {
+        guard !item.isSelf else { return }
         tracked.removeAll { $0.id == item.id }
+        persistTracked()
+    }
+
+    /// 暂停/恢复监控切换：暂停后项目留在列表里，不再检查更新、不发通知，
+    /// 一键恢复。Getipa 自身为默认监控，不可暂停。
+    func togglePause(_ item: TrackedItem) {
+        guard !item.isSelf,
+              let index = tracked.firstIndex(where: { $0.id == item.id }) else { return }
+        tracked[index].isPaused.toggle()
         persistTracked()
     }
 
@@ -190,7 +236,7 @@ final class LibraryStore: ObservableObject {
         var newlyFound: [TrackedItem] = []
         var rateLimited = false
 
-        for snapshot in tracked {
+        for snapshot in tracked where !snapshot.isPaused {
             do {
                 let release = try await api.latestRelease(
                     owner: snapshot.owner, repo: snapshot.repo,
@@ -243,7 +289,8 @@ final class LibraryStore: ObservableObject {
             let formatter = DateFormatter()
             formatter.locale = Locale(identifier: "zh_CN")
             formatter.dateFormat = "HH:mm"
-            lastCheckMessage = "上次检查 \(formatter.string(from: Date()))，共监控 \(tracked.count) 个项目，\(updatesAvailable.count) 个有更新。"
+            let pausedNote = pausedCount > 0 ? "（\(pausedCount) 个已暂停）" : ""
+            lastCheckMessage = "上次检查 \(formatter.string(from: Date()))，共监控 \(tracked.count) 个项目\(pausedNote)，\(updatesAvailable.count) 个有更新。"
         }
         return newlyFound.count
     }

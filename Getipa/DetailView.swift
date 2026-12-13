@@ -14,6 +14,8 @@ struct DetailView: View {
     @State private var copiedMessage: String?
     @State private var notesExpanded = false
     @State private var showTranslation = false
+    @State private var isBlocked = false
+    @State private var showBlockConfirm = false
 
     private var isFavorite: Bool {
         library.isFavorite(owner: item.repo.ownerLogin, repo: item.repo.repoName)
@@ -43,7 +45,22 @@ struct DetailView: View {
         .navigationTitle(item.repo.name)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                // 屏蔽按钮在收藏按钮旁边：屏蔽后永不主动出现在热门精选，
+                // 手动搜索仍可搜到；点选前弹窗确认防误触。
+                Button {
+                    if isBlocked {
+                        HotBlockStore.unblock(id: item.id)
+                        isBlocked = false
+                        copiedMessage = "已解除屏蔽，该项目可再次出现在热门精选。"
+                    } else {
+                        showBlockConfirm = true
+                    }
+                } label: {
+                    Image(systemName: isBlocked ? "eye.slash.fill" : "eye.slash")
+                        .foregroundStyle(isBlocked ? .red : .primary)
+                }
+                .accessibilityLabel(isBlocked ? "解除屏蔽" : "屏蔽，不再推荐")
                 Button {
                     library.toggleFavorite(item: item)
                 } label: {
@@ -53,7 +70,19 @@ struct DetailView: View {
                 .accessibilityLabel(isFavorite ? "取消收藏" : "收藏并关注更新")
             }
         }
+        .confirmationDialog("屏蔽这个项目？", isPresented: $showBlockConfirm,
+                            titleVisibility: .visible) {
+            Button("屏蔽，不再推荐", role: .destructive) {
+                HotBlockStore.block(id: item.id, fullName: item.repo.fullName)
+                isBlocked = true
+                copiedMessage = "已屏蔽，热门精选不再推荐该项目；手动搜索仍可找到，可在详情页或设置里解除屏蔽。"
+            }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("屏蔽后，\(item.repo.fullName) 将永不主动出现在热门精选；你仍可手动搜索到它。")
+        }
         .task {
+            isBlocked = HotBlockStore.isBlocked(id: item.id)
             await loadReleases()
         }
         .alert("提示", isPresented: Binding(

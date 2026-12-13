@@ -36,10 +36,19 @@ struct UpdatesView: View {
                             ForEach(library.tracked) { item in
                                 trackedRow(item)
                                     .swipeActions(edge: .trailing) {
-                                        Button(role: .destructive) {
-                                            library.removeTracked(item)
-                                        } label: {
-                                            Label("取消监控", systemImage: "bell.slash")
+                                        // 取消监控已改为暂停/恢复切换；
+                                        // Getipa 自身为默认监控，不提供暂停。
+                                        if !item.isSelf {
+                                            Button {
+                                                library.togglePause(item)
+                                                if item.isPaused {
+                                                    Task { await library.checkForUpdates() }
+                                                }
+                                            } label: {
+                                                Label(item.isPaused ? "恢复监控" : "暂停监控",
+                                                      systemImage: item.isPaused ? "bell" : "bell.slash")
+                                            }
+                                            .tint(item.isPaused ? .green : .orange)
                                         }
                                     }
                             }
@@ -125,11 +134,13 @@ struct UpdatesView: View {
             VStack(alignment: .leading, spacing: 3) {
                 Text(item.repoFullName)
                     .font(.subheadline.weight(.medium))
-                Text(item.hasUpdate
+                Text(item.isPaused
+                     ? "已暂停监控，已知版本 \(item.knownTag)"
+                     : item.hasUpdate
                      ? "已知 \(item.knownTag)，最新 \(item.latestTag ?? "")"
                      : "已知版本 \(item.knownTag)\(item.latestTag.map { "，最新 \($0)" } ?? "")")
                     .font(.caption)
-                    .foregroundStyle(item.hasUpdate ? .orange : .secondary)
+                    .foregroundStyle(item.hasUpdate && !item.isPaused ? .orange : .secondary)
                 if let checked = item.lastCheckedAt {
                     Text("上次检查 \(Format.date(checked))")
                         .font(.caption2)
@@ -140,10 +151,28 @@ struct UpdatesView: View {
             if item.isFavorite {
                 Image(systemName: "heart.fill").foregroundStyle(.pink)
             }
-            if item.hasUpdate {
+            if item.isSelf {
+                Badge(text: "默认监控", color: .indigo)
+            } else if item.isPaused {
+                Badge(text: "已暂停", color: .gray)
+            } else if item.hasUpdate {
                 Badge(text: "有更新", color: .orange)
+            }
+            if !item.isSelf {
+                Button {
+                    library.togglePause(item)
+                    if item.isPaused {
+                        Task { await library.checkForUpdates() }
+                    }
+                } label: {
+                    Image(systemName: item.isPaused ? "bell" : "bell.slash")
+                        .foregroundStyle(item.isPaused ? .green : .secondary)
+                }
+                .buttonStyle(.borderless)
+                .accessibilityLabel(item.isPaused ? "恢复监控" : "暂停监控")
             }
         }
         .padding(.vertical, 4)
+        .opacity(item.isPaused ? 0.55 : 1)
     }
 }

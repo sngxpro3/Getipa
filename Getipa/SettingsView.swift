@@ -9,8 +9,8 @@ struct SettingsView: View {
     @State private var message: String?
 
     static var versionText: String {
-        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0.2"
-        let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "3"
+        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0.3"
+        let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "4"
         return "v\(version) (\(build))"
     }
 
@@ -85,7 +85,15 @@ struct SettingsView: View {
                 Section("热门精选") {
                     Stepper("每页显示条数：\(settings.hotPageSize) 条",
                             value: $settings.hotPageSize, in: 3...10)
-                    Text("商店「热门精选」每批随机展示的项目数，3~10 条可选，默认 3 条。改完回商店即按新条数展示，点「换一批」随机换一组。")
+                    Text("商店「热门精选」每批随机展示的项目数，3~10 条可选，默认 3 条。改完回商店即按新条数展示，点「换一批」随机换一组。看过的项目 10 小时内不重复出现，之后可再次被推荐。")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    NavigationLink {
+                        BlockedListView()
+                    } label: {
+                        Label("已屏蔽项目", systemImage: "eye.slash")
+                    }
+                    Text("在项目详情页点屏蔽按钮后，该项目永不主动出现在热门精选（手动搜索仍可搜到），可在此解除屏蔽。")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -254,5 +262,37 @@ struct TokenTutorialView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Color(.secondarySystemGroupedBackground),
                     in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+    }
+}
+
+
+/// 已屏蔽项目列表：可逐个解除屏蔽，解除后可再次出现在热门精选。
+struct BlockedListView: View {
+    @State private var blocked: [String: String] = HotBlockStore.loadAll()
+
+    var body: some View {
+        List {
+            if blocked.isEmpty {
+                Text("暂无已屏蔽项目。在项目详情页收藏按钮旁点屏蔽按钮即可屏蔽。")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+            } else {
+                ForEach(blocked.sorted { $0.value < $1.value }, id: \.key) { id, fullName in
+                    HStack {
+                        Text(fullName)
+                            .font(.subheadline)
+                        Spacer()
+                        Button("解除屏蔽") {
+                            HotBlockStore.unblock(id: id)
+                            blocked = HotBlockStore.loadAll()
+                        }
+                        .font(.subheadline)
+                    }
+                }
+            }
+        }
+        .navigationTitle("已屏蔽项目")
+        .navigationBarTitleDisplayMode(.inline)
+        .onAppear { blocked = HotBlockStore.loadAll() }
     }
 }

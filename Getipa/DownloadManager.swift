@@ -3,18 +3,23 @@ import Foundation
 
 /// 本地下载：带进度与速度显示，完成后 SHA256 校验并登记到 LibraryStore。
 ///
-/// v1.0.2 下载优化（LCSign 为闭源，按其文档行为——URLSession 默认、
-/// 单请求 60 秒 / 整体 6 小时——叠加通用提速手段）：
-/// - 进度回调节流：约每 0.25 秒或进度变化 ≥1% 才更新界面，
-///   不再每块数据都切主线程刷 @Published（旧版主线程与 SwiftUI 重绘被刷爆）。
-/// - 动态分块多连接（参照 Gopeed 的分块调度思路）：文件 >8MB 且服务器
-///   支持 Range（探测到 206）时切成许多 1~2MB 小块，4~8 个 worker
-///   从块队列动态领取，谁先下完谁领下一块，慢连接只拖住一小块；
-///   单块失败自动重试（最多 3 次、间隔递增），重试仍失败才整单
-///   回退单连接（只回退一次）。不支持 Range 直接单连接。
-/// - 连接配置：每主机最多 8 连接、不等网络恢复、禁用缓存、
-///   Accept-Encoding: identity（IPA 已压缩，避免无谓解压）。
-/// - 进度带实时速度（MB/s），方便判断镜像/代理是否生效。
+/// 下载方案（v1.0.3 细致优化，调研依据：Feather 同类 IPA 商店为单连接
+/// URLSessionDownloadTask；Gopeed HTTP fetcher 为多连接分块 + 工作窃取、
+/// 停滞快速失败重试）：
+/// - 先解析最终 URL：探测 Range 时记录重定向后的最终 CDN 地址，后续所有
+///   分块直接打最终地址，不再每块经历 302 重定向（v1.0.2 速度抖动主因）；
+///   最终地址失效（403/404，签名过期）时重新解析一次再继续。
+/// - 大块少连接：4MB 块（>256MB 文件 8MB）、固定 4 个 worker
+///   （≤16MB 用 2 个、≤8MB 单连接），动态队列领取，谁先下完谁领下一块；
+///   连接数与 worker 对齐并保持 keep-alive，对镜像/代理更友好。
+/// - 停滞看门狗：每块超过 10 秒无数据、或持续平均速度过低，
+///   立即取消该块并重新排队（借鉴 Gopeed readTimeout 快速失败），
+///   不让慢块拖到 60 秒超时拖死整单。
+/// - 自适应降级：分块连续失败自动减少 worker（4→2→1），仍失败
+///   回退单连接 downloadTask（只回退一次，用户取消不回退）。
+/// - 进度节流（约 0.25 秒/1%）+ 速度约 2 秒滑动平均，数字不乱跳；
+///   Accept-Encoding: identity、禁用缓存、请求超时 30 秒/整体 6 小时。
+/// - 镜像 URL 同样适用以上逻辑。
 @MainActor
 final class DownloadManager: NSObject, ObservableObject {
     static let shared = DownloadManager()
@@ -48,6 +53,12 @@ final class DownloadManager: NSObject, ObservableObject {
         var finished = false
         var didFallbackToSingle = false
         var tasks: [URLSessionTask] = []
+        /// 重定向解析出的最终 CDN 地址；分块请求直接打它，不再每块 302。
+        var resolvedURL: URL?
+        var didReResolve = false
+        var isReResolving = false
+        /// 分块连续失败计数，触发 worker 自适应降级（4→2→1）。
+        var consecutiveChunkFailures = 0
         // 动态分块状态：块队列 + 多 worker 领取（参照 Gopeed 分块调度）
         var assembledURL: URL?
         var chunkSize: Int64 = 0
@@ -66,14 +77,18 @@ final class DownloadManager: NSObject, ObservableObject {
         var completedChunks = 0
         var activeChunkTasks = 0
         var chunkHandles: [Int: FileHandle] = [:]
+        /// 停滞看门狗：块 -> 任务 / 最后收到数据的时刻 / 块启动时刻与字节。
+        var chunkTasks: [Int: URLSessionTask] = [:]
+        var chunkLastDataAt: [Int: Date] = [:]
+        var chunkStartedAt: [Int: Date] = [:]
         // 单连接状态
         var singleReceived: Int64 = 0
         var totalBytes: Int64
         // 进度节流与速度估算
         var lastPublishDate = Date.distantPast
         var lastPublishedFraction = -1.0
-        var lastSpeedDate = Date()
-        var lastSpeedBytes: Int64 = 0
+        /// 速度滑动窗口样本（时刻, 累计字节），约 2 秒窗口求平均。
+        var speedSamples: [(date: Date, bytes: Int64)] = []
         var speedBytesPerSecond: Double = 0
 
         init(pending: Pending) {
@@ -98,7 +113,7 @@ final class DownloadManager: NSObject, ObservableObject {
     nonisolated(unsafe) private var jobByTaskID: [Int: (job: Job, chunk: Int, generation: Int)] = [:]
     private let lock = NSLock()
     /// Range 探测任务的 continuation（taskIdentifier -> continuation），lock 保护。
-    nonisolated(unsafe) private var probeContinuations: [Int: CheckedContinuation<Int64?, Never>] = [:]
+    nonisolated(unsafe) private var probeContinuations: [Int: CheckedContinuation<(total: Int64, finalURL: URL?)?, Never>] = [:]
 
     // 首次访问在主线程（探测任务），之后 delegate 队列的 launchWorkers 也会用。
     nonisolated(unsafe) private lazy var session: URLSession = {
@@ -112,9 +127,9 @@ final class DownloadManager: NSObject, ObservableObject {
 
     nonisolated private static func makeConfiguration() -> URLSessionConfiguration {
         let config = URLSessionConfiguration.default
-        config.timeoutIntervalForRequest = 60
+        config.timeoutIntervalForRequest = 30
         config.timeoutIntervalForResource = 6 * 3600
-        config.httpMaximumConnectionsPerHost = 8
+        config.httpMaximumConnectionsPerHost = 4
         config.waitsForConnectivity = false
         config.requestCachePolicy = .reloadIgnoringLocalCacheData
         config.urlCache = nil
@@ -155,6 +170,7 @@ final class DownloadManager: NSObject, ObservableObject {
         job.generation += 1
         let tasks = job.tasks
         job.tasks = []
+        job.chunkTasks = [:]
         cleanupAssembled(job: job)
         lock.unlock()
         tasks.forEach { $0.cancel() }
@@ -167,9 +183,12 @@ final class DownloadManager: NSObject, ObservableObject {
     private func begin(job: Job) async {
         let threshold: Int64 = 8 * 1024 * 1024
         if job.pending.asset.size > threshold,
-           let total = await probeRangeSupport(job: job),
-           total > threshold {
-            if startChunked(job: job, totalBytes: total) {
+           let probe = await probeRangeSupport(job: job),
+           probe.total > threshold {
+            lock.lock()
+            job.resolvedURL = probe.finalURL
+            lock.unlock()
+            if startChunked(job: job, totalBytes: probe.total) {
                 return
             }
         }
@@ -179,7 +198,8 @@ final class DownloadManager: NSObject, ObservableObject {
     /// 发 1 字节 Range 请求探测：返回 206 且能解析总大小才算支持分段。
     /// 走 delegate 在收到响应头时立即取消，避免服务器忽略 Range 时
     /// 把整个文件当探测响应下载下来。
-    private func probeRangeSupport(job: Job) async -> Int64? {
+    /// 返回总大小与重定向后的最终地址（response.url），分块直打最终地址。
+    private func probeRangeSupport(job: Job) async -> (total: Int64, finalURL: URL?)? {
         var request = makeRequest(url: job.pending.effectiveURL)
         request.setValue("bytes=0-0", forHTTPHeaderField: "Range")
         request.timeoutInterval = 20
@@ -187,23 +207,23 @@ final class DownloadManager: NSObject, ObservableObject {
             let task = session.dataTask(with: request)
             lock.lock()
             probeContinuations[task.taskIdentifier] = continuation
-            job.tasks = [task]
+            job.tasks.append(task)
             lock.unlock()
             task.resume()
         }
     }
 
     /// 探测任务结束/响应到达时恢复 continuation（只恢复一次）。
-    nonisolated fileprivate func finishProbe(taskID: Int, total: Int64?) {
+    nonisolated fileprivate func finishProbe(taskID: Int, total: Int64?, finalURL: URL? = nil) {
         lock.lock()
         let continuation = probeContinuations.removeValue(forKey: taskID)
         lock.unlock()
-        continuation?.resume(returning: total)
+        continuation?.resume(returning: total.map { (total: $0, finalURL: finalURL) })
     }
 
     nonisolated private func makeRequest(url: URL) -> URLRequest {
         var request = URLRequest(url: url)
-        request.setValue("Getipa/1.0.2 (iOS)", forHTTPHeaderField: "User-Agent")
+        request.setValue("Getipa/1.0.3 (iOS)", forHTTPHeaderField: "User-Agent")
         request.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
         request.cachePolicy = .reloadIgnoringLocalCacheData
         return request
@@ -214,17 +234,18 @@ final class DownloadManager: NSObject, ObservableObject {
     /// 下一块，慢连接只拖住一小块，天然负载均衡。
     /// 返回 false 表示本地准备失败，调用方回退单连接。
     private func startChunked(job: Job, totalBytes: Int64) -> Bool {
-        // 块大小：≤64MB 用 1MB，更大用 2MB；块数上限 512，超限则放大块。
-        var chunkSize: Int64 = totalBytes <= 64 * 1024 * 1024
-            ? 1024 * 1024 : 2 * 1024 * 1024
+        // 块大小：4MB（>256MB 文件 8MB）。块太小请求频繁、抖动大；
+        // 块数上限 512，超限则放大块。
+        var chunkSize: Int64 = totalBytes > 256 * 1024 * 1024
+            ? 8 * 1024 * 1024 : 4 * 1024 * 1024
         var chunkCount = Int((totalBytes + chunkSize - 1) / chunkSize)
         if chunkCount > 512 {
             chunkSize = (totalBytes + 511) / 512
             chunkCount = Int((totalBytes + chunkSize - 1) / chunkSize)
         }
-        // worker 数：按文件大小 4~8，不超过块数（也受每主机 8 连接上限约束）。
-        let workersBySize = totalBytes <= 16 * 1024 * 1024 ? 4
-            : (totalBytes <= 64 * 1024 * 1024 ? 6 : 8)
+        // worker 固定 4 个（≤16MB 用 2 个）：连接太多对镜像/代理不友好，
+        // 反而互相抢带宽导致速度不稳定。
+        let workersBySize = totalBytes <= 16 * 1024 * 1024 ? 2 : 4
         let workerCount = min(workersBySize, chunkCount)
 
         let assembled = FileManager.default.temporaryDirectory
@@ -262,8 +283,13 @@ final class DownloadManager: NSObject, ObservableObject {
         job.completedChunks = 0
         job.activeChunkTasks = 0
         job.tasks = []
+        job.chunkTasks = [:]
+        job.chunkLastDataAt = [:]
+        job.chunkStartedAt = [:]
+        job.consecutiveChunkFailures = 0
         lock.unlock()
         launchWorkers(job: job)
+        startWatchdog(job: job)
         return true
     }
 
@@ -276,12 +302,16 @@ final class DownloadManager: NSObject, ObservableObject {
         while job.activeChunkTasks < job.workerCount {
             guard let chunk = claimNextChunk(job: job) else { return }
             let range = job.chunkRange(chunk)
-            var request = makeRequest(url: job.pending.effectiveURL)
+            // 直打重定向解析出的最终 CDN 地址，不再每块经历 302。
+            var request = makeRequest(url: job.resolvedURL ?? job.pending.effectiveURL)
             request.setValue("bytes=\(range.start)-\(range.end)",
                              forHTTPHeaderField: "Range")
             let task = session.dataTask(with: request)
             jobByTaskID[task.taskIdentifier] = (job, chunk, job.generation)
             job.tasks.append(task)
+            job.chunkTasks[chunk] = task
+            job.chunkStartedAt[chunk] = Date()
+            job.chunkLastDataAt[chunk] = Date()
             job.activeChunkTasks += 1
             task.resume()
         }
@@ -313,6 +343,15 @@ final class DownloadManager: NSObject, ObservableObject {
         }
         job.chunkAttempts[chunk] += 1
         let attempts = job.chunkAttempts[chunk]
+        job.chunkTasks.removeValue(forKey: chunk)
+        job.chunkLastDataAt.removeValue(forKey: chunk)
+        job.chunkStartedAt.removeValue(forKey: chunk)
+        // 自适应降级：连续失败说明连接数/链路吃不消，worker 减半（4→2→1）。
+        job.consecutiveChunkFailures += 1
+        if job.consecutiveChunkFailures >= 2, job.workerCount > 1 {
+            job.workerCount = max(1, job.workerCount / 2)
+            job.consecutiveChunkFailures = 0
+        }
         // 本块已收字节作废，重下时覆盖写同一偏移，进度不重复计。
         job.chunkReceivedTotal -= job.chunkReceived[chunk]
         job.chunkReceived[chunk] = 0
@@ -340,6 +379,95 @@ final class DownloadManager: NSObject, ObservableObject {
         }
     }
 
+    /// 停滞看门狗（借鉴 Gopeed readTimeout 快速失败）：每 2 秒巡检，
+    /// 块超过 10 秒无数据、或运行 20 秒以上平均速度仍低于 16KB/s，
+    /// 立即取消该块请求，走正常失败重试重新排队，不拖死整单。
+    private func startWatchdog(job: Job) {
+        let generation = job.generation
+        Task { [weak self] in
+            while true {
+                try? await Task.sleep(nanoseconds: 2_000_000_000)
+                guard let self else { return }
+                var stalled: [URLSessionTask] = []
+                self.lock.lock()
+                guard job.generation == generation, !job.cancelledByUser,
+                      !job.finished, job.chunkCount > 0 else {
+                    self.lock.unlock()
+                    return
+                }
+                let now = Date()
+                for (chunk, task) in job.chunkTasks {
+                    let lastData = job.chunkLastDataAt[chunk] ?? now
+                    let started = job.chunkStartedAt[chunk] ?? now
+                    let elapsed = now.timeIntervalSince(started)
+                    let received = chunk < job.chunkReceived.count
+                        ? job.chunkReceived[chunk] : 0
+                    let noProgress = now.timeIntervalSince(lastData) > 10
+                    let tooSlow = elapsed > 20
+                        && Double(received) / elapsed < 16 * 1024
+                    if noProgress || tooSlow {
+                        // 标记为响应失败：didComplete 时按本块失败重试，
+                        // 而不是误判为用户取消。
+                        job.chunkResponseFailed.insert(chunk)
+                        stalled.append(task)
+                    }
+                }
+                self.lock.unlock()
+                stalled.forEach { $0.cancel() }
+            }
+        }
+    }
+
+    /// 最终地址失效（403/404，多为签名过期）：重新解析一次最终地址，
+    /// 已完成的块保留，未完成的块重新排队继续。只重解析一次，
+    /// 再失败走正常重试/回退单连接（单连接打原始地址重新重定向）。
+    nonisolated fileprivate func reResolveFinalURL(job: Job) {
+        lock.lock()
+        guard !job.didReResolve, !job.isReResolving,
+              !job.cancelledByUser, !job.finished else {
+            lock.unlock()
+            return
+        }
+        job.didReResolve = true
+        job.isReResolving = true
+        job.generation += 1
+        let staleTasks = job.tasks
+        job.tasks = []
+        job.chunkTasks = [:]
+        jobByTaskID = jobByTaskID.filter { $0.value.job !== job }
+        // 未完成块全部重新排队，已收字节作废（覆盖写同一偏移）。
+        job.nextChunkIndex = job.chunkCount
+        job.retryReadyAt = [:]
+        for chunk in 0..<job.chunkCount where !job.chunkDone[chunk] {
+            job.chunkReceivedTotal -= job.chunkReceived[chunk]
+            job.chunkReceived[chunk] = 0
+            job.retryReadyAt[chunk] = Date()
+            if let handle = job.chunkHandles.removeValue(forKey: chunk) {
+                try? handle.close()
+            }
+        }
+        job.chunkResponseFailed = []
+        job.activeChunkTasks = 0
+        lock.unlock()
+        staleTasks.forEach { $0.cancel() }
+        Task { @MainActor in
+            let manager = DownloadManager.shared
+            if let probe = await manager.probeRangeSupport(job: job) {
+                manager.lock.lock()
+                job.resolvedURL = probe.finalURL
+                job.isReResolving = false
+                manager.lock.unlock()
+            } else {
+                manager.lock.lock()
+                job.resolvedURL = nil
+                job.isReResolving = false
+                manager.lock.unlock()
+            }
+            manager.launchWorkers(job: job)
+            manager.startWatchdog(job: job)
+        }
+    }
+
     private func startSingle(job: Job) {
         lock.lock()
         if job.cancelledByUser || job.finished {
@@ -352,6 +480,9 @@ final class DownloadManager: NSObject, ObservableObject {
         job.chunkDone = []
         job.retryReadyAt = [:]
         job.activeChunkTasks = 0
+        job.chunkTasks = [:]
+        job.chunkLastDataAt = [:]
+        job.chunkStartedAt = [:]
         job.singleReceived = 0
         let generation = job.generation
         let task = session.downloadTask(with: makeRequest(url: job.pending.effectiveURL))
@@ -374,6 +505,7 @@ final class DownloadManager: NSObject, ObservableObject {
         job.tasks = []
         // 清理分块任务映射，后续旧回调按 generation 丢弃。
         jobByTaskID = jobByTaskID.filter { $0.value.job !== job }
+        job.chunkTasks = [:]
         cleanupAssembled(job: job)
         lock.unlock()
         staleTasks.forEach { $0.cancel() }
@@ -409,15 +541,15 @@ final class DownloadManager: NSObject, ObservableObject {
             lock.unlock()
             return
         }
-        // 速度：两次发布间的字节差 / 时间差，指数平滑。
-        let speedElapsed = now.timeIntervalSince(job.lastSpeedDate)
-        if speedElapsed > 0.05 {
-            let instant = Double(max(0, received - job.lastSpeedBytes)) / speedElapsed
-            job.speedBytesPerSecond = job.speedBytesPerSecond == 0
-                ? instant
-                : job.speedBytesPerSecond * 0.7 + instant * 0.3
-            job.lastSpeedDate = now
-            job.lastSpeedBytes = received
+        // 速度：约 2 秒滑动窗口平均，避免瞬时速度数字乱跳。
+        job.speedSamples.append((date: now, bytes: received))
+        job.speedSamples.removeAll { now.timeIntervalSince($0.date) > 3 }
+        if let oldest = job.speedSamples.first {
+            let window = now.timeIntervalSince(oldest.date)
+            if window > 0.3 {
+                job.speedBytesPerSecond =
+                    Double(max(0, received - oldest.bytes)) / window
+            }
         }
         job.lastPublishDate = now
         job.lastPublishedFraction = fraction
@@ -588,7 +720,9 @@ extension DownloadManager: URLSessionDataDelegate, URLSessionDownloadDelegate {
                parsed > 0 {
                 total = parsed
             }
-            finishProbe(taskID: dataTask.taskIdentifier, total: total)
+            // response.url 是跟随重定向后的最终地址，分块直打它。
+            finishProbe(taskID: dataTask.taskIdentifier, total: total,
+                        finalURL: total == nil ? nil : response.url)
             completionHandler(.cancel)
             return
         }
@@ -611,6 +745,10 @@ extension DownloadManager: URLSessionDataDelegate, URLSessionDownloadDelegate {
         }
         if status == 206 && rangeOK {
             completionHandler(.allow)
+        } else if status == 403 || status == 404 {
+            // 最终地址签名过期/失效：重新解析一次最终地址再继续。
+            completionHandler(.cancel)
+            reResolveFinalURL(job: entry.job)
         } else {
             lock.lock()
             entry.job.chunkResponseFailed.insert(entry.chunk)
@@ -652,6 +790,7 @@ extension DownloadManager: URLSessionDataDelegate, URLSessionDownloadDelegate {
             try handle.write(contentsOf: data)
             job.chunkReceived[entry.chunk] += Int64(data.count)
             job.chunkReceivedTotal += Int64(data.count)
+            job.chunkLastDataAt[entry.chunk] = Date()
         } catch {
             // 本地写失败（多半磁盘问题），重试无意义，整单回退单连接。
             lock.unlock()
@@ -719,6 +858,10 @@ extension DownloadManager: URLSessionDataDelegate, URLSessionDownloadDelegate {
             lock.lock()
             job.chunkDone[entry.chunk] = true
             job.completedChunks += 1
+            job.consecutiveChunkFailures = 0
+            job.chunkTasks.removeValue(forKey: entry.chunk)
+            job.chunkLastDataAt.removeValue(forKey: entry.chunk)
+            job.chunkStartedAt.removeValue(forKey: entry.chunk)
             if let handle = job.chunkHandles.removeValue(forKey: entry.chunk) {
                 try? handle.close()
             }

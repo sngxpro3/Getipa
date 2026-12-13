@@ -189,10 +189,47 @@ struct TrackedItem: Codable, Hashable, Identifiable {
     var latestDigest: String?
     var latestPublishedAt: Date?
     var lastCheckedAt: Date?
+    /// 暂停监控：留在列表里但不检查更新、不发通知，可一键恢复。
+    /// 旧持久化数据没有此字段，解码时默认 false（见下方自定义 init）。
+    var isPaused: Bool = false
+
+    /// Getipa 自身仓库 ID（默认监控，不可暂停/取消）。
+    static let selfID = "sngxpro3/getipa"
+    var isSelf: Bool { id == Self.selfID }
 
     var hasUpdate: Bool {
         guard let latestTag else { return false }
         return TagCompare.isUpdate(latest: latestTag, known: knownTag)
+    }
+}
+
+extension TrackedItem {
+    enum CodingKeys: String, CodingKey {
+        case owner, repo, repoFullName, avatarURL, isFavorite, knownTag
+        case knownAssetName, knownDigest, latestTag, latestAssetName
+        case latestAssetURL, latestAssetSize, latestDigest, latestPublishedAt
+        case lastCheckedAt, isPaused
+    }
+
+    /// 兼容旧版 tracked.json：isPaused 缺失时默认 false，其余字段照常。
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        owner = try c.decode(String.self, forKey: .owner)
+        repo = try c.decode(String.self, forKey: .repo)
+        repoFullName = try c.decode(String.self, forKey: .repoFullName)
+        avatarURL = try c.decodeIfPresent(String.self, forKey: .avatarURL)
+        isFavorite = try c.decode(Bool.self, forKey: .isFavorite)
+        knownTag = try c.decode(String.self, forKey: .knownTag)
+        knownAssetName = try c.decodeIfPresent(String.self, forKey: .knownAssetName)
+        knownDigest = try c.decodeIfPresent(String.self, forKey: .knownDigest)
+        latestTag = try c.decodeIfPresent(String.self, forKey: .latestTag)
+        latestAssetName = try c.decodeIfPresent(String.self, forKey: .latestAssetName)
+        latestAssetURL = try c.decodeIfPresent(String.self, forKey: .latestAssetURL)
+        latestAssetSize = try c.decodeIfPresent(Int64.self, forKey: .latestAssetSize)
+        latestDigest = try c.decodeIfPresent(String.self, forKey: .latestDigest)
+        latestPublishedAt = try c.decodeIfPresent(Date.self, forKey: .latestPublishedAt)
+        lastCheckedAt = try c.decodeIfPresent(Date.self, forKey: .lastCheckedAt)
+        isPaused = try c.decodeIfPresent(Bool.self, forKey: .isPaused) ?? false
     }
 }
 

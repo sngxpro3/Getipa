@@ -84,6 +84,8 @@ struct SearchView: View {
                 }
             }
             .background(Color(.systemGroupedBackground))
+            .toolbarBackground(.regularMaterial, for: .tabBar)
+            .toolbarBackground(.visible, for: .tabBar)
             .navigationTitle("搜索")
             .searchable(text: $viewModel.query, prompt: "关键词、仓库链接或 owner/repo")
             .onSubmit(of: .search) {

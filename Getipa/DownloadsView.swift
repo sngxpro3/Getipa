@@ -48,6 +48,8 @@ struct DownloadsView: View {
             }
             .background(Color(.systemGroupedBackground))
             .navigationTitle("已下载")
+            .toolbarBackground(.regularMaterial, for: .tabBar)
+            .toolbarBackground(.visible, for: .tabBar)
             .sheet(item: $shareItem) { share in
                 ShareSheet(items: [share.url])
             }

@@ -2,7 +2,7 @@
 
 轻量版 IPA 商店客户端（iOS）：商店化浏览 GitHub Release 中带 IPA 的开源项目，支持本地下载，并可一键转入 LCSign 完成签名与安装。
 
-当前版本：**v1.0.5 (6)**。版本号在 Git tag、Xcode 工程（`MARKETING_VERSION`）、`Info.plist` 与 App 内「设置」页四处保持一致。
+当前版本：**v1.0.6 (7)**。版本号在 Git tag、Xcode 工程（`MARKETING_VERSION`）、`Info.plist` 与 App 内「设置」页四处保持一致。
 
 开发者：**公众号少年歌行pro**
 
@@ -97,6 +97,12 @@ Getipa 通过 `LSApplicationQueriesSchemes`（含 `loadcontroller`）检测 LCSi
 字段说明：`owner` / `repo` 为 GitHub 仓库；`note` 为推荐语；`category` 为可选分类徽章；`order` 为排序（升序）。增删或调整推荐只需修改并提交这个文件，用户下次打开 App 即可看到，无需发布新版。注意：被推荐仓库的最新 Release 仍需带 IPA 资产才会展示（与热门精选同一验证规则）。
 
 ## 更新日志
+
+### v1.0.6 (7)
+
+- 设置页最下方新增「关注与来源」：扫码关注公众号「少年歌行 Pro」（长按二维码可保存到相册），并附 GitHub 仓库来源地址可点击跳转。
+- 修复 iOS 26 液态玻璃下商店页底部透明漏底、卡片透过 tab 栏显示：商店及搜索/已下载/更新等 ScrollView 页强制 tab 栏材质背景。
+- 少年歌行pro推荐页无限下拉分页：默认显示前 10 个，上滑到底部自动再显示 10 个，直到全部显示；切换轨道或下拉刷新重置为前 10 个。
 
 ### v1.0.5 (6)
 

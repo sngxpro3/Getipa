@@ -66,6 +66,8 @@ struct UpdatesView: View {
             }
             .background(Color(.systemGroupedBackground))
             .navigationTitle("更新")
+            .toolbarBackground(.regularMaterial, for: .tabBar)
+            .toolbarBackground(.visible, for: .tabBar)
             .confirmationDialog(
                 "取消监控 \(cancelCandidate?.repoFullName ?? "")？",
                 isPresented: Binding(

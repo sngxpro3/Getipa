@@ -42,6 +42,8 @@ struct DetailView: View {
             .padding()
         }
         .background(Color(.systemGroupedBackground))
+        .toolbarBackground(.regularMaterial, for: .tabBar)
+        .toolbarBackground(.visible, for: .tabBar)
         .navigationTitle(item.repo.name)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {

@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 struct SettingsView: View {
     @ObservedObject private var settings = AppSettings.shared
@@ -9,8 +10,8 @@ struct SettingsView: View {
     @State private var message: String?
 
     static var versionText: String {
-        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0.5"
-        let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "4"
+        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0.6"
+        let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "7"
         return "v\(version) (\(build))"
     }
 
@@ -159,6 +160,44 @@ struct SettingsView: View {
                         .foregroundStyle(.secondary)
                 }
 
+                Section("关注与来源") {
+                    VStack(spacing: 10) {
+                        Text("扫码关注公众号")
+                            .font(.subheadline.weight(.semibold))
+                        Image("WeChatQR")
+                            .resizable()
+                            .scaledToFit()
+                            .frame(width: 200)
+                            .background(Color.white)
+                            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                            .contextMenu {
+                                Button {
+                                    saveQRCodeToPhotos()
+                                } label: {
+                                    Label("保存到相册", systemImage: "square.and.arrow.down")
+                                }
+                            }
+                        Text("长按二维码可保存到相册，再到微信扫一扫识别关注「少年歌行 Pro」。")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .multilineTextAlignment(.center)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 6)
+                    Link(destination: URL(string: "https://github.com/sngxpro3/Getipa")!) {
+                        HStack {
+                            Label("GitHub 仓库", systemImage: "chevron.left.forwardslash.chevron.right")
+                            Spacer()
+                            Text("sngxpro3/Getipa")
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                            Image(systemName: "arrow.up.right.square")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                }
+
                 Section {
                     VStack(spacing: 4) {
                         Text("开发者：公众号少年歌行pro")
@@ -195,6 +234,39 @@ struct SettingsView: View {
                 Text(message ?? "")
             }
         }
+    }
+    /// 长按二维码保存到相册（需 Info.plist 的 NSPhotoLibraryAddUsageDescription）。
+    private func saveQRCodeToPhotos() {
+        guard let image = UIImage(named: "WeChatQR") else {
+            message = "二维码图片读取失败。"
+            return
+        }
+        PhotoSaver.shared.save(image) { success in
+            message = success ? "二维码已保存到相册，去微信扫一扫识别吧。"
+                              : "保存失败，请在系统设置中允许 Getipa 添加照片后重试。"
+        }
+    }
+}
+
+
+/// UIImageWriteToSavedPhotosAlbum 的完成回调载体（需 NSObject + @objc selector）。
+private final class PhotoSaver: NSObject {
+    static let shared = PhotoSaver()
+    private var completion: ((Bool) -> Void)?
+
+    func save(_ image: UIImage, completion: @escaping (Bool) -> Void) {
+        self.completion = completion
+        UIImageWriteToSavedPhotosAlbum(
+            image, self,
+            #selector(image(_:didFinishSavingWithError:contextInfo:)), nil)
+    }
+
+    @objc private func image(_ image: UIImage,
+                             didFinishSavingWithError error: Error?,
+                             contextInfo: UnsafeRawPointer) {
+        let callback = completion
+        completion = nil
+        DispatchQueue.main.async { callback?(error == nil) }
     }
 }
 
@@ -239,6 +311,8 @@ struct TokenTutorialView: View {
             .padding()
         }
         .background(Color(.systemGroupedBackground))
+        .toolbarBackground(.regularMaterial, for: .tabBar)
+        .toolbarBackground(.visible, for: .tabBar)
         .navigationTitle("GitHub Token 教程")
         .navigationBarTitleDisplayMode(.inline)
     }

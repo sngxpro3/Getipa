@@ -3,6 +3,8 @@ import SwiftUI
 struct StoreView: View {
     @StateObject private var viewModel = StoreViewModel()
     @ObservedObject private var settings = AppSettings.shared
+    /// 推荐页分页：默认显示前 10 个，上滑到底部自动再显示 10 个。
+    @State private var recommendedVisibleCount = 10
 
     var body: some View {
         NavigationStack {
@@ -19,6 +21,11 @@ struct StoreView: View {
                 content
             }
             .background(Color(.systemGroupedBackground))
+            // iOS 26 液态玻璃下 tab 栏默认全透明悬浮；本页是 VStack+ScrollView，
+            // 系统无法像 List/Form 那样自动给 tab 栏加材质背景，卡片会透过 tab 栏
+            // 显示（漏底）。强制 tab 栏背景可见并用 regularMaterial 垫底修复。
+            .toolbarBackground(.regularMaterial, for: .tabBar)
+            .toolbarBackground(.visible, for: .tabBar)
             .navigationTitle("Getipa 商店")
             .task {
                 await viewModel.loadIfNeeded()
@@ -28,6 +35,7 @@ struct StoreView: View {
                 viewModel.storeAppeared()
             }
             .onChange(of: viewModel.track) { _ in
+                recommendedVisibleCount = 10
                 viewModel.storeAppeared()
             }
             .onChange(of: settings.hotPageSize) { _ in
@@ -42,6 +50,14 @@ struct StoreView: View {
                 Text(viewModel.errorMessage ?? "")
             }
         }
+    }
+
+    /// 当前实际渲染的条目：热门精选全量（每批条数由设置控制），
+    /// 推荐页只渲染前 recommendedVisibleCount 个，避免一次性渲染全部卡片。
+    private var displayedItems: [StoreItem] {
+        viewModel.track == .hot
+            ? viewModel.hotItems
+            : Array(viewModel.recommendedItems.prefix(recommendedVisibleCount))
     }
 
     @ViewBuilder
@@ -68,7 +84,10 @@ struct StoreView: View {
                 )
                 .padding(.top, 60)
             }
-            .refreshable { await viewModel.refreshCurrent() }
+            .refreshable {
+                recommendedVisibleCount = 10
+                await viewModel.refreshCurrent()
+            }
         } else {
             ScrollView {
                 LazyVStack(spacing: 14) {
@@ -117,7 +136,7 @@ struct StoreView: View {
                             colors: [.orange, .pink]
                         )
                     }
-                    ForEach(items) { item in
+                    ForEach(displayedItems) { item in
                         NavigationLink {
                             DetailView(item: item)
                         } label: {
@@ -125,11 +144,41 @@ struct StoreView: View {
                         }
                         .buttonStyle(.plain)
                     }
+                    if viewModel.track == .recommended && items.count > 10 {
+                        if displayedItems.count < items.count {
+                            Button {
+                                recommendedVisibleCount += 10
+                            } label: {
+                                HStack(spacing: 6) {
+                                    Image(systemName: "chevron.down")
+                                    Text("上滑加载更多（已显示 \(displayedItems.count)/\(items.count)）")
+                                }
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 8)
+                            }
+                            .buttonStyle(.plain)
+                            .onAppear {
+                                // 滑到底部自动再显示 10 个（LazyVStack 临近底部才创建此行）。
+                                recommendedVisibleCount += 10
+                            }
+                        } else {
+                            Text("已显示全部 \(items.count) 个项目")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 8)
+                        }
+                    }
                 }
                 .padding(.horizontal)
                 .padding(.bottom, 20)
             }
-            .refreshable { await viewModel.refreshCurrent() }
+            .refreshable {
+                recommendedVisibleCount = 10
+                await viewModel.refreshCurrent()
+            }
         }
     }
 }

@@ -2,6 +2,7 @@ import SwiftUI
 
 struct StoreView: View {
     @StateObject private var viewModel = StoreViewModel()
+    @ObservedObject private var settings = AppSettings.shared
 
     var body: some View {
         NavigationStack {
@@ -21,6 +22,9 @@ struct StoreView: View {
             .navigationTitle("Getipa 商店")
             .task {
                 await viewModel.loadIfNeeded()
+            }
+            .onChange(of: settings.hotPageSize) { _, _ in
+                viewModel.applyHotPageSize()
             }
             .alert("提示", isPresented: Binding(
                 get: { viewModel.errorMessage != nil },
@@ -61,11 +65,36 @@ struct StoreView: View {
         } else {
             ScrollView {
                 LazyVStack(spacing: 14) {
-                    if viewModel.track == .hot && viewModel.hotFromCache {
-                        Label("当前展示本地缓存，下拉可刷新", systemImage: "clock.arrow.circlepath")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .frame(maxWidth: .infinity, alignment: .leading)
+                    if viewModel.track == .hot {
+                        TrackBanner(
+                            icon: "flame.fill",
+                            title: "热门精选",
+                            message: "根据 GitHub 仓库热度及星标数量随机推荐，每批 \(settings.hotPageSize) 个（可在「设置」调整为 3~10 个），点「换一批」随机换一组。",
+                            colors: [.indigo, .purple]
+                        )
+                        HStack {
+                            if viewModel.hotFromCache {
+                                Label("本地缓存", systemImage: "clock.arrow.circlepath")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            Button {
+                                withAnimation { viewModel.shuffleHot() }
+                            } label: {
+                                Label("换一批", systemImage: "arrow.triangle.2.circlepath")
+                                    .font(.subheadline.weight(.semibold))
+                            }
+                            .buttonStyle(.bordered)
+                            .disabled(viewModel.hotPool.count <= 1)
+                        }
+                    } else {
+                        TrackBanner(
+                            icon: "seal.fill",
+                            title: "少年歌行pro推荐",
+                            message: "本页面是公众号少年歌行pro 甄选推荐的项目，每条都附推荐语，放心食用。",
+                            colors: [.orange, .pink]
+                        )
                     }
                     ForEach(items) { item in
                         NavigationLink {

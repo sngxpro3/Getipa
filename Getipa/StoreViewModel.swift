@@ -10,7 +10,10 @@ final class StoreViewModel: ObservableObject {
     }
 
     @Published var track: Track = .hot
+    /// 当前展示的一批热门精选（条数由设置 hotPageSize 决定）。
     @Published private(set) var hotItems: [StoreItem] = []
+    /// 热门候选池：比一页大，「换一批」只从池中随机抽取，不打 API。
+    private(set) var hotPool: [StoreItem] = []
     @Published private(set) var recommendedItems: [StoreItem] = []
     @Published private(set) var isLoadingHot = false
     @Published private(set) var isLoadingRecommended = false
@@ -36,7 +39,7 @@ final class StoreViewModel: ObservableObject {
         didLoad = true
         // 先读缓存立刻展示，再后台刷新
         if let cached = HotCache.load() {
-            hotItems = cached
+            setHotPool(cached)
             hotFromCache = true
         }
         async let hot: Void = refreshHot()
@@ -65,16 +68,16 @@ final class StoreViewModel: ObservableObject {
             // GitHub 搜索无法直接筛「Release 带 IPA」，先按热度搜 iOS 相关仓库，再逐个验证。
             let repos = try await api.searchRepositories(
                 query: "topic:ios stars:>300 archived:false fork:false",
-                perPage: 30
+                perPage: 50
             )
             var items = try await api.verifiedStoreItems(
-                repos: repos, includePrerelease: includePrerelease, maxResults: 20
+                repos: repos, includePrerelease: includePrerelease, maxResults: 30
             )
             if items.isEmpty {
                 items = try await seedItems(includePrerelease: includePrerelease)
             }
             if !items.isEmpty {
-                hotItems = items
+                setHotPool(items)
                 hotFromCache = false
                 HotCache.save(items)
             }
@@ -83,7 +86,7 @@ final class StoreViewModel: ObservableObject {
             if hotItems.isEmpty {
                 if let seeded = try? await seedItems(includePrerelease: includePrerelease),
                    !seeded.isEmpty {
-                    hotItems = seeded
+                    setHotPool(seeded)
                     hotFromCache = true
                 }
             } else {
@@ -91,6 +94,39 @@ final class StoreViewModel: ObservableObject {
             }
             errorMessage = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
         }
+    }
+
+    /// 设置热门池并随机抽取第一批展示。
+    private func setHotPool(_ pool: [StoreItem]) {
+        hotPool = pool
+        hotItems = Self.randomBatch(from: pool, size: AppSettings.shared.hotPageSize, excluding: [])
+    }
+
+    /// 「换一批」：从池中随机抽取与当前批不重复的一组（池不足时尽量轮换），不请求 API。
+    func shuffleHot() {
+        guard hotPool.count > 1 else { return }
+        let size = AppSettings.shared.hotPageSize
+        let currentIDs = Set(hotItems.map(\.id))
+        var batch = Self.randomBatch(from: hotPool, size: size, excluding: currentIDs)
+        if batch.isEmpty {
+            batch = Self.randomBatch(from: hotPool, size: size, excluding: [])
+        }
+        hotItems = batch
+    }
+
+    /// 设置里改了每页条数后，按新条数重新抽取展示（不请求 API）。
+    func applyHotPageSize() {
+        guard !hotPool.isEmpty else { return }
+        let size = AppSettings.shared.hotPageSize
+        guard hotItems.count != min(size, hotPool.count) else { return }
+        hotItems = Self.randomBatch(from: hotPool, size: size, excluding: [])
+    }
+
+    private static func randomBatch(from pool: [StoreItem], size: Int,
+                                    excluding excludedIDs: Set<String>) -> [StoreItem] {
+        let candidates = pool.filter { !excludedIDs.contains($0.id) }
+        let source = candidates.count >= min(size, pool.count) ? candidates : pool
+        return Array(source.shuffled().prefix(size))
     }
 
     private func seedItems(includePrerelease: Bool) async throws -> [StoreItem] {
@@ -101,7 +137,7 @@ final class StoreViewModel: ObservableObject {
             }
         }
         return try await api.verifiedStoreItems(
-            repos: repos, includePrerelease: includePrerelease, maxResults: 20
+            repos: repos, includePrerelease: includePrerelease, maxResults: 30
         )
     }
 

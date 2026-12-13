@@ -5,11 +5,12 @@ struct SettingsView: View {
     @ObservedObject private var library = LibraryStore.shared
     @State private var tokenInput = ""
     @State private var showClearConfirm = false
+    @State private var clearConfirmInput = ""
     @State private var message: String?
 
     static var versionText: String {
-        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0.0"
-        let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "1"
+        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0.1"
+        let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "2"
         return "v\(version) (\(build))"
     }
 
@@ -38,6 +39,11 @@ struct SettingsView: View {
                         }
                         .disabled(tokenInput.trimmingCharacters(in: .whitespaces).isEmpty)
                     }
+                    NavigationLink {
+                        TokenTutorialView()
+                    } label: {
+                        Label("点击查看教程", systemImage: "book.pages")
+                    }
                 }
 
                 Section("下载镜像") {
@@ -47,6 +53,25 @@ struct SettingsView: View {
                             .textInputAutocapitalization(.never)
                             .autocorrectionDisabled()
                             .keyboardType(.URL)
+                        Text("自带示例前缀（点选自动填入）：")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        ForEach(MirrorExamples.prefixes, id: \.self) { prefix in
+                            Button {
+                                settings.mirrorPrefix = prefix
+                                message = "镜像前缀已填入：\(prefix)"
+                            } label: {
+                                HStack {
+                                    Text(prefix)
+                                        .font(.subheadline.monospaced())
+                                    Spacer()
+                                    if settings.mirrorPrefix == prefix {
+                                        Image(systemName: "checkmark.circle.fill")
+                                            .foregroundStyle(.green)
+                                    }
+                                }
+                            }
+                        }
                         Text("格式：镜像前缀 + 原始完整下载链接。开启后，本地下载和一键转入 LCSign 的链接都会套镜像。安全提示：镜像服务器能看到并可能篡改下载内容，请只使用你信任的镜像；Getipa 与 LCSign 都会用 SHA256 校验，校验不符时会警告或拒绝导入。")
                             .font(.caption)
                             .foregroundStyle(.orange)
@@ -55,6 +80,14 @@ struct SettingsView: View {
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
+                }
+
+                Section("热门精选") {
+                    Stepper("每页显示条数：\(settings.hotPageSize) 条",
+                            value: $settings.hotPageSize, in: 3...10)
+                    Text("商店「热门精选」每批随机展示的项目数，3~10 条可选，默认 3 条。改完回商店即按新条数展示，点「换一批」随机换一组。")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                 }
 
                 Section("更新监控") {
@@ -131,12 +164,19 @@ struct SettingsView: View {
                 }
             }
             .navigationTitle("设置")
-            .confirmationDialog("清空全部本地下载？", isPresented: $showClearConfirm, titleVisibility: .visible) {
+            .alert("清空全部本地下载？", isPresented: $showClearConfirm) {
+                TextField("请输入：确认清空", text: $clearConfirmInput)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
                 Button("清空", role: .destructive) {
                     library.clearAllDownloads()
+                    clearConfirmInput = ""
                     message = "本地下载已清空，更新监控记录保留。"
                 }
-                Button("取消", role: .cancel) {}
+                .disabled(clearConfirmInput != "确认清空")
+                Button("取消", role: .cancel) { clearConfirmInput = "" }
+            } message: {
+                Text("将删除全部 \(library.downloads.count) 个本地 IPA 文件（更新监控记录保留）。为防误清，请输入「确认清空」四个字后才能执行。")
             }
             .alert("提示", isPresented: Binding(
                 get: { message != nil },
@@ -147,5 +187,72 @@ struct SettingsView: View {
                 Text(message ?? "")
             }
         }
+    }
+}
+
+
+/// GitHub Token 新手教程页。
+struct TokenTutorialView: View {
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                Text("为什么要填 Token？")
+                    .font(.headline)
+                Text("不填也能用：GitHub 对未登录请求每小时只给 60 次额度，商店筛选、搜索和更新检查都靠它，逛几下就可能用完。填入你自己的 GitHub Token 后额度升到每小时 5000 次，基本用不完。Token 只保存在本机钥匙串，Getipa 不会把它上传到任何服务器。")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+
+                step(1, "登录 GitHub 网页版",
+                     "用浏览器打开 github.com 并登录你的账号（手机浏览器也可以，建议用电脑更方便）。没有账号先免费注册一个。")
+                step(2, "打开开发者设置",
+                     "点头像 → Settings（设置）→ 左侧菜单最下方 Developer settings（开发者设置）→ Personal access tokens → Fine-grained tokens。")
+                step(3, "新建 Token",
+                     "点 Generate new token（生成新令牌）。Token name 随便起，比如 Getipa；Expiration（过期时间）建议选 90 天或自定义一年，到期后重新生成一个替换即可。")
+                step(4, "权限保持最小",
+                     "Repository access 选 Public repositories（公开仓库只读）即可，Getipa 只需要读公开仓库信息，不需要任何写权限。其他权限全部不用勾。")
+                step(5, "生成并立刻复制",
+                     "点页面下方 Generate token，页面会显示一串以 github_pat_ 开头的字符。立刻复制保存——它只显示这一次，关掉页面就再也看不到了，只能重新生成。")
+                step(6, "粘贴到 Getipa",
+                     "回到 Getipa「设置 → GitHub Token（可选）」，把复制的 Token 粘贴进输入框，点「保存 Token」。看到绿色「已设置 Token」就成功了。")
+                step(7, "验证生效",
+                     "回商店下拉刷新，或在设置里点「立即检查全部更新」。不再频繁提示 API 额度用完，即说明 Token 已生效。")
+
+                Text("注意事项")
+                    .font(.headline)
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("• Token 相当于你账号的一把钥匙，不要发给任何人，也不要截图外传。")
+                    Text("• 如果怀疑泄露：回 GitHub 的 Fine-grained tokens 页面点该 Token 的 Delete 立刻撤销，再生成新的替换。")
+                    Text("• Token 过期后 Getipa 会退回每小时 60 次额度，按上面步骤重新生成并粘贴即可。")
+                    Text("• 不想用了：在 Getipa 设置里点「删除 Token」，本机钥匙串里的记录会被清除。")
+                }
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+            }
+            .padding()
+        }
+        .background(Color(.systemGroupedBackground))
+        .navigationTitle("GitHub Token 教程")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private func step(_ number: Int, _ title: String, _ detail: String) -> some View {
+        HStack(alignment: .top, spacing: 12) {
+            Text("\(number)")
+                .font(.subheadline.weight(.bold))
+                .foregroundStyle(.white)
+                .frame(width: 26, height: 26)
+                .background(Circle().fill(Color.indigo))
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title).font(.subheadline.weight(.semibold))
+                Text(detail)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color(.secondarySystemGroupedBackground),
+                    in: RoundedRectangle(cornerRadius: 14, style: .continuous))
     }
 }

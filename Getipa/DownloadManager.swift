@@ -48,7 +48,7 @@ final class DownloadManager: NSObject, ObservableObject {
             return
         }
         var request = URLRequest(url: url)
-        request.setValue("Getipa/1.0.0 (iOS)", forHTTPHeaderField: "User-Agent")
+        request.setValue("Getipa/1.0.1 (iOS)", forHTTPHeaderField: "User-Agent")
         let task = session.downloadTask(with: request)
         pendingByTaskID[task.taskIdentifier] = Pending(item: item, asset: asset, originalURL: originalURL)
         progressByURL[originalURL] = Progress(fraction: 0, receivedBytes: 0, totalBytes: asset.size)

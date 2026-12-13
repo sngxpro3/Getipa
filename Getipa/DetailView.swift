@@ -1,5 +1,8 @@
 import SwiftUI
 import UIKit
+#if canImport(Translation)
+import Translation
+#endif
 
 struct DetailView: View {
     let item: StoreItem
@@ -9,6 +12,8 @@ struct DetailView: View {
     @State private var releases: [GHRelease] = []
     @State private var isLoadingReleases = false
     @State private var copiedMessage: String?
+    @State private var notesExpanded = false
+    @State private var showTranslation = false
 
     private var isFavorite: Bool {
         library.isFavorite(owner: item.repo.ownerLogin, repo: item.repo.repoName)
@@ -228,19 +233,60 @@ struct DetailView: View {
                   recommendationCategory: item.recommendationCategory)
     }
 
+    /// 说明粗略行数（按换行统计），决定是否需要折叠按钮。
+    private func notesLineCount(_ body: String) -> Int {
+        body.components(separatedBy: "\n").count
+    }
+
     private func notesSection(_ body: String) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("Release 说明（\(item.release.tagName)）")
-                .font(.headline)
+        let needsCollapse = notesLineCount(body) > 30
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("Release 说明（\(item.release.tagName)）")
+                    .font(.headline)
+                Spacer()
+                translationButton(body)
+            }
             Text(body)
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
                 .textSelection(.enabled)
+                .lineLimit(needsCollapse && !notesExpanded ? 30 : nil)
+            if needsCollapse {
+                Button {
+                    withAnimation { notesExpanded.toggle() }
+                } label: {
+                    Label(notesExpanded ? "收起说明" : "展开全部",
+                          systemImage: notesExpanded ? "chevron.up" : "chevron.down")
+                        .font(.subheadline.weight(.semibold))
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.bordered)
+            }
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Color(.secondarySystemGroupedBackground),
                     in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .modifier(NotesTranslationModifier(isPresented: $showTranslation, text: body))
+    }
+
+    @ViewBuilder
+    private func translationButton(_ body: String) -> some View {
+        if #available(iOS 17.4, *) {
+            Button {
+                showTranslation = true
+            } label: {
+                Label("翻译说明", systemImage: "character.bubble")
+                    .font(.caption.weight(.semibold))
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+        } else {
+            Text("翻译需 iOS 17.4+")
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+        }
     }
 
     private var linksSection: some View {
@@ -277,3 +323,19 @@ struct DetailView: View {
     }
 }
 
+
+
+/// Release 说明翻译：iOS 17.4+ 用系统 Translation 框架弹出翻译界面，低版本不挂载。
+private struct NotesTranslationModifier: ViewModifier {
+    @Binding var isPresented: Bool
+    let text: String
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if #available(iOS 17.4, *) {
+            content.translationPresentation(isPresented: $isPresented, text: text)
+        } else {
+            content
+        }
+    }
+}

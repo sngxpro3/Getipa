@@ -1,0 +1,129 @@
+# Build an unsigned IPA for Getipa on a cloud Mac — no Mac of your own needed.
+#
+# What it does:
+#   1. Checks out this repo on a GitHub-hosted macOS runner.
+#   2. Builds the Getipa app with Xcode, WITHOUT code signing.
+#   3. Packages the built .app into an unsigned .ipa (Payload/Getipa.app).
+#   4. Uploads that .ipa as a workflow artifact you can download.
+#   5. If the push is a version tag (v*), publishes the .ipa to a
+#      GitHub Release as well, so it stays available permanently
+#      (Artifacts expire after 7 days; Releases do not).
+#
+# What it does NOT do:
+#   - It does NOT sign the app. The .ipa is unsigned on purpose, so you can
+#     sign it yourself on your iPhone with LCSign + your own developer
+#     certificate (.p12 + .mobileprovision). No certificate or password is
+#     stored in this repo or in GitHub Secrets for this workflow.
+#   - It does NOT upload anything to the App Store.
+#
+# Cost note: macOS runners on GitHub Actions are billed per minute, and
+# private repos do not get the same free minutes as public ones. Check the
+# current GitHub Actions pricing before running this a lot. A single build
+# of this small app usually takes only a few minutes.
+#
+# Robustness notes (inherited from the T9Dialer project, learned from
+# real failures there):
+#   - The build compiles ONLY the app target (`-target Getipa`), so
+#     deleting or misplacing the GetipaTests folder cannot break the
+#     app build.
+#   - There is deliberately NO `-derivedDataPath` here: xcodebuild
+#     requires `-scheme` whenever `-derivedDataPath` is used, and
+#     `-target` + `-derivedDataPath` fails immediately with exit
+#     code 64. The .app output location is still controlled by
+#     CONFIGURATION_BUILD_DIR below, so packaging is unaffected.
+#   - A guard step before the build checks that
+#     Getipa.xcodeproj/project.pbxproj exists at the repo root and
+#     fails with a plain-language message if it does not.
+#
+# Versioning: the git tag (v1.0.0), MARKETING_VERSION in the Xcode
+# project, CFBundleShortVersionString in Info.plist and the version
+# shown in the app's Settings page must always match.
+
+name: Build unsigned IPA
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: macos-latest
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Show Xcode version
+        run: |
+          sudo xcode-select -s /Applications/Xcode.app/Contents/Developer || true
+          xcodebuild -version
+          xcodebuild -showsdks | head -20
+
+      - name: Check project files
+        run: |
+          set -e
+          if [ ! -f Getipa.xcodeproj/project.pbxproj ]; then
+            echo "ERROR: Getipa.xcodeproj/project.pbxproj is missing at the repo root."
+            echo "The project folders were probably deleted or misplaced on GitHub."
+            echo "Re-upload the FULL Getipa.zip so Getipa.xcodeproj lands at the repo root."
+            exit 1
+          fi
+          if [ ! -d GetipaTests ]; then
+            echo "ERROR: GetipaTests folder is missing at the repo root."
+            echo "Do NOT delete the GetipaTests folder — the project references it."
+            echo "Restore the full project from the repository."
+            exit 1
+          fi
+          echo "Project files OK: Getipa.xcodeproj + GetipaTests present."
+
+      - name: Build unsigned .app
+        run: |
+          set -e
+          xcodebuild \
+            -project Getipa.xcodeproj \
+            -target Getipa \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            CONFIGURATION_BUILD_DIR="$PWD/build/Release-iphoneos" \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_ALLOWED=NO \
+            build
+          ls -lh build/Release-iphoneos/Getipa.app
+
+      - name: Package unsigned IPA
+        run: |
+          set -e
+          rm -rf Payload Getipa-unsigned.ipa
+          mkdir -p Payload
+          cp -R build/Release-iphoneos/Getipa.app Payload/
+          zip -r Getipa-unsigned.ipa Payload
+          ls -lh Getipa-unsigned.ipa
+          unzip -l Getipa-unsigned.ipa | head -20
+
+      - name: Upload unsigned IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: Getipa-unsigned-ipa
+          path: Getipa-unsigned.ipa
+          retention-days: 7
+
+      - name: Publish to GitHub Release
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: Getipa-unsigned.ipa
+          tag_name: ${{ github.ref_name }}
+          name: Getipa ${{ github.ref_name }}
+          body: |
+            Getipa ${{ github.ref_name }} 未签名 IPA。
+
+            本 .ipa 为未签名包：请在 iPhone 上用 LCSign 以你自己的开发者证书（.p12 + .mobileprovision）签名后安装，并在「设置 > 通用 > VPN 与设备管理」中信任开发者 App。
+
+            开发者：公众号少年歌行pro
+          draft: false
+          prerelease: false

@@ -1,0 +1,109 @@
+# Getipa
+
+轻量版 IPA 商店客户端（iOS）：商店化浏览 GitHub Release 中带 IPA 的开源项目，支持本地下载，并可一键转入 LCSign 完成签名与安装。
+
+当前版本：**v1.0.0 (1)**。版本号在 Git tag、Xcode 工程（`MARKETING_VERSION`）、`Info.plist` 与 App 内「设置」页四处保持一致。
+
+开发者：**公众号少年歌行pro**
+
+## 功能
+
+- **商店双链路**
+  - **热门精选**：通过 GitHub Search API 按热度（星标）拉取 iOS 相关热门仓库，逐个验证最新 Release 确实带 `.ipa` / `.tipa` 资产，只展示验证通过的项目。结果本地缓存，离线或 API 限流时展示缓存，首次安装有内置种子列表兜底。
+  - **少年歌行pro推荐**：人工指定的推荐列表，启动时从本仓库的 `recommendations.json` 拉取（失败时用 App 内置副本）。卡片带「少年歌行pro推荐」标识与推荐语。增删推荐只需改这个 JSON 文件，不需要发布新版 App。
+- **搜索**：关键词搜索 GitHub，只显示确认有 IPA 资产的项目；也可粘贴仓库链接或 `owner/repo` 手动添加。
+- **详情页**：仓库信息、Release 说明、IPA 资产列表（文件名 / 大小 / 发布时间 / tag），支持收藏关注。
+- **一键转入 LCSign**：通过 LCSign 注册的 URL Scheme 把下载直链交给 LCSign，由 LCSign 下载并导入为项目（见下文「LCSign 联动」）。
+- **本地下载**：带进度下载到 App 内，完成后做 SHA256 校验并与 GitHub 记录的 digest 比对，不符会明确警告；已下载文件可通过系统分享面板转入 LCSign，也可删除并查看占用空间。
+- **更新监控**：已下载、收藏或转入过的项目自动纳入监控。打开 App 时检查，另有后台定期检查（BGAppRefreshTask，时机由 iOS 决定）；比对最新 Release（可设置是否包含预发布版），无 Release 时比对 tags。有新版本地通知提醒，「更新」页可一键转入 LCSign 下载新版。
+- **设置**：可选 GitHub Token（存本机钥匙串，提高 API 额度）、下载镜像前缀（默认关）、含预发布开关、存储管理、使用说明与关于。
+
+界面为彩色卡片化设计：渐变卡片、仓库头像、星标数、语言色点、IPA 版本/大小徽章。底部五个 Tab：商店 / 搜索 / 已下载 / 更新 / 设置。
+
+## 用法
+
+1. 在「商店」浏览热门精选或少年歌行pro推荐，或在「搜索」输入关键词 / 粘贴仓库链接。
+2. 点进项目详情，选择：
+   - **一键转入 LCSign**（推荐）：LCSign 接管下载并导入为项目，你在 LCSign 里用自己的证书签名、安装。
+   - **下载到本地**：先把 IPA 存在 Getipa 内（带 SHA256 校验），之后在「已下载」里通过分享面板转入 LCSign。
+   - **复制直链**：复制 GitHub 资产直链，自行处理。
+3. 点右上角爱心收藏项目；下载、收藏或转入过的项目都会被监控更新，有新版会在「更新」页列出并推送本地通知。
+
+### 关于 GitHub API 额度
+
+未登录调用 GitHub API 每小时只有 60 次，商店筛选与更新检查会消耗额度，Getipa 已做缓存与限流友好提示。若经常遇到额度用完，可在「设置」填入你自己的 GitHub Token（只需公开仓库只读权限），额度提高到每小时 5000 次。Token 只保存在本机钥匙串，不会上传到任何服务器。
+
+### 下载镜像
+
+国内直连 GitHub 下载可能慢或失败。「设置」里可开启下载镜像并填入镜像前缀（格式：镜像前缀 + 原始完整下载链接，如 `https://gh-proxy.example.com/https://github.com/...`）。开启后本地下载与一键转入 LCSign 的链接都会套镜像。
+
+> 安全提示：镜像服务器能看到并可能篡改下载内容，请只使用你信任的镜像。Getipa 本地下载与 LCSign 导入都会做 SHA256 校验，校验不符时会警告或拒绝导入。
+
+## 安装说明
+
+本仓库 Release 提供的是**未签名 IPA**（`Getipa-unsigned.ipa`），不能直接安装，也不上架 App Store。
+
+安装方式：在 iPhone 上用 **LCSign** 以你自己的开发者证书（`.p12` + `.mobileprovision`）签名后安装，并在「设置 > 通用 > VPN 与设备管理」中信任开发者 App。也可以用 SideStore / AltStore 等自签工具以自己的 Apple ID 签名安装。
+
+系统要求：iOS 17.0 或更高版本，iPhone。
+
+自行编译：用 Xcode 打开 `Getipa.xcodeproj` 即可（SwiftUI，零第三方依赖）。仓库的 GitHub Actions 工作流（`.github/workflows/ios-build.yml`）会在 push 到 `main` 时构建未签名 IPA 作为 Artifact，push `v*` tag 时同时发布到 GitHub Release。
+
+## LCSign 联动
+
+LCSign 注册了 `loadcontroller://` URL Scheme。Getipa 的「一键转入 LCSign」打开的是：
+
+```
+loadcontroller://import?url=<http(s)下载直链>&name=<文件名>&sha256=<64位hex>
+```
+
+- `url`：IPA 的 http/https 直链（GitHub 资产 `browser_download_url`，开启镜像时为镜像链接），参数经 percent-encode。
+- `name`：保存文件名（资产文件名）。
+- `sha256`：GitHub 资产 `digest` 字段（形如 `sha256:xxxx`）的 hex 部分，LCSign 下载后做完整性校验，不符拒绝导入。
+
+LCSign 收到后自行下载，并把 `.ipa` / `.tipa` 导入为新项目，停在「项目」Tab 等待用户操作——**不会自动签名或安装**，签名与安装在 LCSign 内用用户自己的证书完成。`import` 只接受 http/https 链接，拒绝 `file://`，因此已下载到本地的文件改走系统分享面板「在 LCSign 中打开」转入。
+
+Getipa 通过 `LSApplicationQueriesSchemes`（含 `loadcontroller`）检测 LCSign 是否已安装：未安装时禁用一键转入并给出提示，可改走本地下载。
+
+## 推荐列表维护
+
+「少年歌行pro推荐」列表是本仓库根目录的 `recommendations.json`，App 启动时从
+`https://raw.githubusercontent.com/sngxpro3/Getipa/main/recommendations.json` 拉取，
+失败时回退到打包进 App 的内置副本（同一文件）。格式：
+
+```json
+{
+  "version": 1,
+  "items": [
+    {
+      "owner": "sngxpro3",
+      "repo": "t9-dialer",
+      "note": "推荐语，展示在卡片与详情页",
+      "category": "工具",
+      "order": 1
+    }
+  ]
+}
+```
+
+字段说明：`owner` / `repo` 为 GitHub 仓库；`note` 为推荐语；`category` 为可选分类徽章；`order` 为排序（升序）。增删或调整推荐只需修改并提交这个文件，用户下次打开 App 即可看到，无需发布新版。注意：被推荐仓库的最新 Release 仍需带 IPA 资产才会展示（与热门精选同一验证规则）。
+
+## 致谢与上游参考
+
+Getipa 的产品形态灵感参考 **Komi Store**（<https://github.com/komi-store/komi-store>）——一款浏览、发现并安装 GitHub / Codeberg / Forgejo 开发者 Release 的开源应用商店。Getipa 参考了其**商店化浏览**与**按平台筛选 Release 资产**的思路，并针对 iOS / IPA 场景做了轻量重构：只筛选带 IPA 的项目，安装环节交给 LCSign。
+
+说明：Komi Store 上游技术栈为 **Kotlin Multiplatform + Compose Multiplatform**（Android 与桌面端）。Getipa 为独立实现的原生 SwiftUI 客户端，**不包含 Komi Store 的任何代码**，仅在思路上致谢参考。感谢 Komi Store 团队与所有在 GitHub 发布 IPA 的开源开发者。
+
+## 免责声明
+
+- Getipa 与 GitHub、Komi Store、LCSign 均**无隶属或合作关系**，相关名称仅用于说明功能对接与致谢。
+- Getipa 本身不托管、不分发任何第三方 IPA；所有项目信息与下载链接均来自第三方开发者在 GitHub 的公开发布，其内容、安全性与行为由各自作者负责。
+- 下载与安装第三方 IPA 的风险由使用者自行承担。请只安装你信任的开源项目，并自行核对来源与校验值；因使用本 App 下载或安装任何软件造成的后果，开发者不承担责任。
+- 本 App 发布的 IPA 为未签名包，签名与安装需使用你自己的开发者证书或自签工具，并遵守 Apple 的相关条款与你所在地区的法律法规。
+- 「少年歌行pro推荐」仅为个人推荐，不构成对任何项目安全性或可用性的保证。
+
+## 开源协议
+
+本项目遵循 **Apache License 2.0** 开源协议（与 Komi Store 相同），全文见 [LICENSE](LICENSE)。
+
+开发者：**公众号少年歌行pro**

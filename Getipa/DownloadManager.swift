@@ -19,7 +19,13 @@ import Foundation
 ///   回退单连接 downloadTask（只回退一次，用户取消不回退）。
 /// - 进度节流（约 0.25 秒/1%）+ 速度约 2 秒滑动平均，数字不乱跳；
 ///   Accept-Encoding: identity、禁用缓存、请求超时 30 秒/整体 6 小时。
-/// - 镜像 URL 同样适用以上逻辑。
+/// - 镜像模式强制单连接（v1.0.4 实测：镜像站普遍限制单 IP 并发，
+///   4 并行分块时 gh-proxy.com 有块卡死 81 秒、gh-proxy.org 直接
+///   429 限流；单连接三条镜像都正常）。镜像单连接带停滞重试与
+///   429 退避（读 Retry-After）。直连才用分块多连接。
+/// - 走系统网络路径：不设置绕过代理的配置，开启 VPN/代理
+///   （QX 等全局或分流命中）时下载自动享受节点加速；最终 CDN
+///   地址分块同样经系统路由。
 @MainActor
 final class DownloadManager: NSObject, ObservableObject {
     static let shared = DownloadManager()
@@ -42,6 +48,8 @@ final class DownloadManager: NSObject, ObservableObject {
         let asset: GHAsset
         let originalURL: String
         let effectiveURL: URL
+        /// 是否套了下载镜像。镜像模式强制单连接，避免镜像站并发限流。
+        let usesMirror: Bool
     }
 
     /// 一个下载任务的全部状态。delegate 回调在串行队列、启停在主线程，
@@ -74,6 +82,8 @@ final class DownloadManager: NSObject, ObservableObject {
         var chunkAttempts: [Int] = []
         /// 响应非 206 被主动取消的块，didComplete 时按失败（而非用户取消）处理。
         var chunkResponseFailed: Set<Int> = []
+        /// 块收到 429 时的 Retry-After 秒数，重试延迟取其与退避的较大者。
+        var chunkRetryAfter: [Int: TimeInterval] = [:]
         var completedChunks = 0
         var activeChunkTasks = 0
         var chunkHandles: [Int: FileHandle] = [:]
@@ -83,6 +93,10 @@ final class DownloadManager: NSObject, ObservableObject {
         var chunkStartedAt: [Int: Date] = [:]
         // 单连接状态
         var singleReceived: Int64 = 0
+        /// 镜像单连接重试次数与停滞标记（看门狗主动取消后按重试处理）。
+        var singleAttempts = 0
+        var singleLastDataAt: Date?
+        var singleStallCancelled = false
         var totalBytes: Int64
         // 进度节流与速度估算
         var lastPublishDate = Date.distantPast
@@ -130,6 +144,11 @@ final class DownloadManager: NSObject, ObservableObject {
         config.timeoutIntervalForRequest = 30
         config.timeoutIntervalForResource = 6 * 3600
         config.httpMaximumConnectionsPerHost = 4
+        // 走系统网络路径享受 VPN/代理加速：不写 connectionProxyDictionary
+        // 等绕过代理的项；waitsForConnectivity=false 是为了断网时快速
+        // 失败重试而非无限等待，VPN/TUN 路由不受此项影响。
+        config.allowsCellularAccess = true
+        config.multipathServiceType = .handover
         config.waitsForConnectivity = false
         config.requestCachePolicy = .reloadIgnoringLocalCacheData
         config.urlCache = nil
@@ -153,7 +172,8 @@ final class DownloadManager: NSObject, ObservableObject {
             return
         }
         let pending = Pending(item: item, asset: asset,
-                              originalURL: originalURL, effectiveURL: effectiveURL)
+                              originalURL: originalURL, effectiveURL: effectiveURL,
+                              usesMirror: AppSettings.shared.isMirrorActive)
         let job = Job(pending: pending)
         jobsByURL[originalURL] = job
         publishProgress(job: job, force: true)
@@ -181,6 +201,13 @@ final class DownloadManager: NSObject, ObservableObject {
     // MARK: - 启动：探测与分块
 
     private func begin(job: Job) async {
+        // 镜像模式强制单连接：镜像站普遍限制单 IP 并发连接，
+        // 多连接分块正是「切镜像后极慢甚至没速度」的原因（v1.0.4 实测）。
+        if job.pending.usesMirror {
+            startSingle(job: job)
+            startSingleWatchdog(job: job)
+            return
+        }
         let threshold: Int64 = 8 * 1024 * 1024
         if job.pending.asset.size > threshold,
            let probe = await probeRangeSupport(job: job),
@@ -223,7 +250,7 @@ final class DownloadManager: NSObject, ObservableObject {
 
     nonisolated private func makeRequest(url: URL) -> URLRequest {
         var request = URLRequest(url: url)
-        request.setValue("Getipa/1.0.3 (iOS)", forHTTPHeaderField: "User-Agent")
+        request.setValue("Getipa/1.0.4 (iOS)", forHTTPHeaderField: "User-Agent")
         request.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
         request.cachePolicy = .reloadIgnoringLocalCacheData
         return request
@@ -360,7 +387,9 @@ final class DownloadManager: NSObject, ObservableObject {
         }
         let generation = job.generation
         if attempts <= 3 {
-            let delay = [0.5, 1.0, 2.0][attempts - 1]
+            // 429 时尊重 Retry-After（上限 30 秒），与指数退避取较大者。
+            let retryAfter = job.chunkRetryAfter.removeValue(forKey: chunk) ?? 0
+            let delay = max([0.5, 1.0, 2.0][attempts - 1], min(retryAfter, 30))
             job.retryReadyAt[chunk] = Date().addingTimeInterval(delay)
             lock.unlock()
             DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + delay) {
@@ -380,7 +409,7 @@ final class DownloadManager: NSObject, ObservableObject {
     }
 
     /// 停滞看门狗（借鉴 Gopeed readTimeout 快速失败）：每 2 秒巡检，
-    /// 块超过 10 秒无数据、或运行 20 秒以上平均速度仍低于 16KB/s，
+    /// 块超过 10 秒无数据、或运行 15 秒以上平均速度仍低于 64KB/s，
     /// 立即取消该块请求，走正常失败重试重新排队，不拖死整单。
     private func startWatchdog(job: Job) {
         let generation = job.generation
@@ -403,8 +432,8 @@ final class DownloadManager: NSObject, ObservableObject {
                     let received = chunk < job.chunkReceived.count
                         ? job.chunkReceived[chunk] : 0
                     let noProgress = now.timeIntervalSince(lastData) > 10
-                    let tooSlow = elapsed > 20
-                        && Double(received) / elapsed < 16 * 1024
+                    let tooSlow = elapsed > 15
+                        && Double(received) / elapsed < 64 * 1024
                     if noProgress || tooSlow {
                         // 标记为响应失败：didComplete 时按本块失败重试，
                         // 而不是误判为用户取消。
@@ -484,12 +513,93 @@ final class DownloadManager: NSObject, ObservableObject {
         job.chunkLastDataAt = [:]
         job.chunkStartedAt = [:]
         job.singleReceived = 0
+        job.singleLastDataAt = Date()
+        job.singleStallCancelled = false
         let generation = job.generation
         let task = session.downloadTask(with: makeRequest(url: job.pending.effectiveURL))
         jobByTaskID[task.taskIdentifier] = (job, -1, generation)
         job.tasks = [task]
         lock.unlock()
         task.resume()
+    }
+
+    /// 镜像单连接停滞看门狗：超过 15 秒无数据进展，取消本次尝试
+    /// 并走重试（有限次），避免镜像细流/挂起把速度拖到零还不报错。
+    private func startSingleWatchdog(job: Job) {
+        Task { [weak self] in
+            while true {
+                try? await Task.sleep(nanoseconds: 2_000_000_000)
+                guard let self else { return }
+                var stalledTask: URLSessionTask?
+                self.lock.lock()
+                guard !job.cancelledByUser, !job.finished,
+                      job.chunkCount == 0 else {
+                    self.lock.unlock()
+                    return
+                }
+                if let last = job.singleLastDataAt,
+                   Date().timeIntervalSince(last) > 15,
+                   let task = job.tasks.first {
+                    job.singleStallCancelled = true
+                    stalledTask = task
+                }
+                self.lock.unlock()
+                stalledTask?.cancel()
+            }
+        }
+    }
+
+    /// 单连接失败处理：镜像模式有限次重试（429 读 Retry-After 退避，
+    /// 上限 30 秒；其余失败 2/4/8 秒退避），重试耗尽才真正报错。
+    /// 直连回退的单连接不重试，保持原行为。delegate 线程可调用。
+    nonisolated fileprivate func handleSingleFailure(job: Job, error: Error,
+                                                     status: Int? = nil,
+                                                     retryAfter: TimeInterval? = nil) {
+        lock.lock()
+        let stallCancelled = job.singleStallCancelled
+        job.singleStallCancelled = false
+        let isCancelled = (error as NSError).code == NSURLErrorCancelled
+        guard job.pending.usesMirror, !job.cancelledByUser, !job.finished,
+              stallCancelled || !isCancelled else {
+            lock.unlock()
+            Task { @MainActor in
+                DownloadManager.shared.handleFailed(job: job, error: error)
+            }
+            return
+        }
+        job.singleAttempts += 1
+        let attempts = job.singleAttempts
+        guard attempts <= 3 else {
+            lock.unlock()
+            Task { @MainActor in
+                DownloadManager.shared.handleFailed(job: job, error: error)
+            }
+            return
+        }
+        let backoff: TimeInterval = [2, 4, 8][attempts - 1]
+        let delay = max(backoff, min(retryAfter ?? 0, 30))
+        let generation = job.generation
+        lock.unlock()
+        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + delay) {
+            self.lock.lock()
+            let valid = job.generation == generation
+                && !job.cancelledByUser && !job.finished
+            self.lock.unlock()
+            guard valid else { return }
+            Task { @MainActor in
+                DownloadManager.shared.startSingle(job: job)
+            }
+        }
+    }
+
+    /// 解析 Retry-After 头（秒数形式；HTTP 日期形式忽略）。
+    nonisolated fileprivate static func retryAfterSeconds(_ http: HTTPURLResponse?) -> TimeInterval? {
+        guard let value = http?.value(forHTTPHeaderField: "Retry-After"),
+              let seconds = TimeInterval(value.trimmingCharacters(in: .whitespaces)),
+              seconds > 0 else {
+            return nil
+        }
+        return seconds
     }
 
     /// 分块重试耗尽后整单回退单连接（只回退一次；用户取消不回退）。
@@ -752,6 +862,10 @@ extension DownloadManager: URLSessionDataDelegate, URLSessionDownloadDelegate {
         } else {
             lock.lock()
             entry.job.chunkResponseFailed.insert(entry.chunk)
+            if status == 429,
+               let retryAfter = Self.retryAfterSeconds(http) {
+                entry.job.chunkRetryAfter[entry.chunk] = retryAfter
+            }
             lock.unlock()
             completionHandler(.cancel)
         }
@@ -808,12 +922,13 @@ extension DownloadManager: URLSessionDataDelegate, URLSessionDownloadDelegate {
         let job = entry.job
         let status = (downloadTask.response as? HTTPURLResponse)?.statusCode ?? 200
         guard (200..<300).contains(status) else {
-            Task { @MainActor in
-                DownloadManager.shared.handleFailed(
-                    job: job,
-                    error: NSError(domain: "GetipaDownload", code: status,
-                                   userInfo: [NSLocalizedDescriptionKey: "服务器返回 HTTP \(status)"]))
-            }
+            // 镜像 429/5xx 走退避重试；直连单连接直接报错（原行为）。
+            handleSingleFailure(
+                job: job,
+                error: NSError(domain: "GetipaDownload", code: status,
+                               userInfo: [NSLocalizedDescriptionKey: "服务器返回 HTTP \(status)"]),
+                status: status,
+                retryAfter: Self.retryAfterSeconds(downloadTask.response as? HTTPURLResponse))
             return
         }
         let staging = FileManager.default.temporaryDirectory
@@ -882,11 +997,13 @@ extension DownloadManager: URLSessionDataDelegate, URLSessionDownloadDelegate {
             return
         }
 
-        // 单连接任务结束（成功时已在 didFinishDownloadingTo 处理）
+        // 单连接任务结束（成功时已在 didFinishDownloadingTo 处理）。
+        // 镜像模式失败/停滞取消走有限次重试；用户取消已在 lookup 过滤。
         if let error {
-            Task { @MainActor in
-                DownloadManager.shared.handleFailed(job: job, error: error)
-            }
+            let http = task.response as? HTTPURLResponse
+            handleSingleFailure(job: job, error: error,
+                                status: http?.statusCode,
+                                retryAfter: Self.retryAfterSeconds(http))
         }
     }
 
@@ -899,6 +1016,7 @@ extension DownloadManager: URLSessionDataDelegate, URLSessionDownloadDelegate {
         let job = entry.job
         lock.lock()
         job.singleReceived = totalBytesWritten
+        job.singleLastDataAt = Date()
         if totalBytesExpectedToWrite > 0 {
             job.totalBytes = totalBytesExpectedToWrite
         }

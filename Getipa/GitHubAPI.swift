@@ -39,6 +39,11 @@ final class GitHubAPI {
     private init() {
         let config = URLSessionConfiguration.default
         config.timeoutIntervalForRequest = 30
+        // 走系统网络路径：不设置 connectionProxyDictionary 等绕过代理的项，
+        // 开启 VPN/代理（QX 等全局或分流命中）时 API 请求自动享受节点加速。
+        config.allowsCellularAccess = true
+        config.multipathServiceType = .handover
+        config.waitsForConnectivity = false
         session = URLSession(configuration: config)
         decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
@@ -49,7 +54,7 @@ final class GitHubAPI {
     private func makeRequest(url: URL) -> URLRequest {
         var request = URLRequest(url: url)
         request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
-        request.setValue("Getipa/1.0.3 (iOS; +https://github.com/sngxpro3/Getipa)", forHTTPHeaderField: "User-Agent")
+        request.setValue("Getipa/1.0.4 (iOS; +https://github.com/sngxpro3/Getipa)", forHTTPHeaderField: "User-Agent")
         request.setValue("2022-11-28", forHTTPHeaderField: "X-GitHub-Api-Version")
         if let token = KeychainStore.loadToken() {
             request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
@@ -225,7 +230,7 @@ final class GitHubAPI {
     func fetchRecommendations() async throws -> [Recommendation] {
         let url = URL(string: "https://raw.githubusercontent.com/sngxpro3/Getipa/main/recommendations.json")!
         var request = URLRequest(url: url)
-        request.setValue("Getipa/1.0.3 (iOS)", forHTTPHeaderField: "User-Agent")
+        request.setValue("Getipa/1.0.4 (iOS)", forHTTPHeaderField: "User-Agent")
         request.timeoutInterval = 15
         let data: Data
         let response: URLResponse

@@ -9,7 +9,7 @@ struct SettingsView: View {
     @State private var message: String?
 
     static var versionText: String {
-        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0.3"
+        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0.4"
         let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "4"
         return "v\(version) (\(build))"
     }
@@ -72,7 +72,7 @@ struct SettingsView: View {
                                 }
                             }
                         }
-                        Text("格式：镜像前缀 + 原始完整下载链接。开启后，本地下载和一键转入 LCSign 的链接都会套镜像。安全提示：镜像服务器能看到并可能篡改下载内容，请只使用你信任的镜像；Getipa 与 LCSign 都会用 SHA256 校验，校验不符时会警告或拒绝导入。")
+                        Text("格式：镜像前缀 + 原始完整下载链接。开启后，本地下载和一键转入 LCSign 的链接都会套镜像。镜像模式为单连接下载（镜像站普遍限制单 IP 并发连接，多连接会被限流甚至卡死），直连时才使用多连接分块。下载走系统网络，开启 VPN/代理全局或分流命中时自动享受节点加速。安全提示：镜像服务器能看到并可能篡改下载内容，请只使用你信任的镜像；Getipa 与 LCSign 都会用 SHA256 校验，校验不符时会警告或拒绝导入。")
                             .font(.caption)
                             .foregroundStyle(.orange)
                     } else {

@@ -23,7 +23,7 @@ final class LibraryStore: ObservableObject {
     /// 启动时确保监控列表里有自身条目，已知版本以当前 Bundle 版本为准；
     /// 自身条目不可暂停、不可取消（见 togglePause / removeTracked 的守卫）。
     private func ensureSelfTracked() {
-        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0.3"
+        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0.4"
         let currentTag = "v\(version)"
         if let index = tracked.firstIndex(where: { $0.isSelf }) {
             var changed = false
@@ -200,8 +200,8 @@ final class LibraryStore: ObservableObject {
         persistTracked()
     }
 
-    /// 取消监控已改为暂停/恢复切换；此方法仅作内部兜底，
-    /// 且永不移除 Getipa 自身的默认监控条目。
+    /// 取消监控（与暂停/恢复并列）：从监控列表移除，
+    /// 已下载文件与收藏记录不受影响；永不移除 Getipa 自身条目。
     func removeTracked(_ item: TrackedItem) {
         guard !item.isSelf else { return }
         tracked.removeAll { $0.id == item.id }

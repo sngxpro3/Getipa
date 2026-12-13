@@ -2,6 +2,8 @@ import SwiftUI
 
 struct UpdatesView: View {
     @ObservedObject private var library = LibraryStore.shared
+    /// 待确认取消监控的项目（弹窗防误触）。
+    @State private var cancelCandidate: TrackedItem?
 
     var body: some View {
         NavigationStack {
@@ -36,9 +38,14 @@ struct UpdatesView: View {
                             ForEach(library.tracked) { item in
                                 trackedRow(item)
                                     .swipeActions(edge: .trailing) {
-                                        // 取消监控已改为暂停/恢复切换；
-                                        // Getipa 自身为默认监控，不提供暂停。
+                                        // 暂停/恢复与取消监控并列；
+                                        // Getipa 自身为默认监控，两者都不提供。
                                         if !item.isSelf {
+                                            Button(role: .destructive) {
+                                                cancelCandidate = item
+                                            } label: {
+                                                Label("取消监控", systemImage: "bell.slash.fill")
+                                            }
                                             Button {
                                                 library.togglePause(item)
                                                 if item.isPaused {
@@ -59,6 +66,24 @@ struct UpdatesView: View {
             }
             .background(Color(.systemGroupedBackground))
             .navigationTitle("更新")
+            .confirmationDialog(
+                "取消监控 \(cancelCandidate?.repoFullName ?? "")？",
+                isPresented: Binding(
+                    get: { cancelCandidate != nil },
+                    set: { if !$0 { cancelCandidate = nil } }
+                ),
+                titleVisibility: .visible
+            ) {
+                Button("取消监控", role: .destructive) {
+                    if let item = cancelCandidate {
+                        library.removeTracked(item)
+                    }
+                    cancelCandidate = nil
+                }
+                Button("保留监控", role: .cancel) { cancelCandidate = nil }
+            } message: {
+                Text("取消后该项目从监控列表移除，不再检查更新；已下载文件和收藏不受影响。只想暂时不提醒可用「暂停监控」。")
+            }
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {
@@ -170,6 +195,14 @@ struct UpdatesView: View {
                 }
                 .buttonStyle(.borderless)
                 .accessibilityLabel(item.isPaused ? "恢复监控" : "暂停监控")
+                Button {
+                    cancelCandidate = item
+                } label: {
+                    Image(systemName: "xmark.circle")
+                        .foregroundStyle(.red)
+                }
+                .buttonStyle(.borderless)
+                .accessibilityLabel("取消监控")
             }
         }
         .padding(.vertical, 4)

@@ -2,7 +2,7 @@
 
 轻量版 IPA 商店客户端（iOS）：商店化浏览 GitHub Release 中带 IPA 的开源项目，支持本地下载，并可一键转入 LCSign 完成签名与安装。
 
-当前版本：**v1.0.4 (5)**。版本号在 Git tag、Xcode 工程（`MARKETING_VERSION`）、`Info.plist` 与 App 内「设置」页四处保持一致。
+当前版本：**v1.0.5 (6)**。版本号在 Git tag、Xcode 工程（`MARKETING_VERSION`）、`Info.plist` 与 App 内「设置」页四处保持一致。
 
 开发者：**公众号少年歌行pro**
 
@@ -53,7 +53,7 @@
 
 安装方式：在 iPhone 上用 **LCSign** 以你自己的开发者证书（`.p12` + `.mobileprovision`）签名后安装，并在「设置 > 通用 > VPN 与设备管理」中信任开发者 App。也可以用 SideStore / AltStore 等自签工具以自己的 Apple ID 签名安装。
 
-系统要求：iOS 17.0 或更高版本，iPhone。
+系统要求：iOS 16.0 或更高版本，iPhone（Release 说明翻译需 iOS 17.4+，低版本不显示翻译按钮，其余功能不受影响）。
 
 自行编译：用 Xcode 打开 `Getipa.xcodeproj` 即可（SwiftUI，零第三方依赖）。仓库的 GitHub Actions 工作流（`.github/workflows/ios-build.yml`）会在 push 到 `main` 时构建未签名 IPA 作为 Artifact，push `v*` tag 时同时发布到 GitHub Release。
 
@@ -97,6 +97,10 @@ Getipa 通过 `LSApplicationQueriesSchemes`（含 `loadcontroller`）检测 LCSi
 字段说明：`owner` / `repo` 为 GitHub 仓库；`note` 为推荐语；`category` 为可选分类徽章；`order` 为排序（升序）。增删或调整推荐只需修改并提交这个文件，用户下次打开 App 即可看到，无需发布新版。注意：被推荐仓库的最新 Release 仍需带 IPA 资产才会展示（与热门精选同一验证规则）。
 
 ## 更新日志
+
+### v1.0.5 (6)
+
+- 最低系统要求降至 iOS 16.0，iPhone 8 / 8 Plus / X 等最高只能升到 iOS 16 的设备也能安装使用；全部功能保留，仅 Release 说明翻译仍需 iOS 17.4+（低版本显示提示）。
 
 ### v1.0.4 (5)
 

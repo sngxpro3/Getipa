@@ -9,7 +9,7 @@ struct SettingsView: View {
     @State private var message: String?
 
     static var versionText: String {
-        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0.4"
+        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0.5"
         let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "4"
         return "v\(version) (\(build))"
     }

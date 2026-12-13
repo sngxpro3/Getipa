@@ -27,10 +27,10 @@ struct StoreView: View {
                 // 从设置页改完条数回来时，按新条数校准展示（不足自动扩池）。
                 viewModel.storeAppeared()
             }
-            .onChange(of: viewModel.track) { _, _ in
+            .onChange(of: viewModel.track) { _ in
                 viewModel.storeAppeared()
             }
-            .onChange(of: settings.hotPageSize) { _, _ in
+            .onChange(of: settings.hotPageSize) { _ in
                 viewModel.applyHotPageSize()
             }
             .alert("提示", isPresented: Binding(

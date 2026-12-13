@@ -18,7 +18,7 @@ struct GetipaApp: App {
                     }
                 }
         }
-        .onChange(of: scenePhase) { _, phase in
+        .onChange(of: scenePhase) { phase in
             if phase == .background {
                 BackgroundRefresh.schedule()
             }

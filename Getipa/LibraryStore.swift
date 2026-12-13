@@ -23,7 +23,7 @@ final class LibraryStore: ObservableObject {
     /// 启动时确保监控列表里有自身条目，已知版本以当前 Bundle 版本为准；
     /// 自身条目不可暂停、不可取消（见 togglePause / removeTracked 的守卫）。
     private func ensureSelfTracked() {
-        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0.4"
+        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0.5"
         let currentTag = "v\(version)"
         if let index = tracked.firstIndex(where: { $0.isSelf }) {
             var changed = false

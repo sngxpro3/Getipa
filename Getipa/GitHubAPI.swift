@@ -49,7 +49,7 @@ final class GitHubAPI {
     private func makeRequest(url: URL) -> URLRequest {
         var request = URLRequest(url: url)
         request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
-        request.setValue("Getipa/1.0.1 (iOS; +https://github.com/sngxpro3/Getipa)", forHTTPHeaderField: "User-Agent")
+        request.setValue("Getipa/1.0.2 (iOS; +https://github.com/sngxpro3/Getipa)", forHTTPHeaderField: "User-Agent")
         request.setValue("2022-11-28", forHTTPHeaderField: "X-GitHub-Api-Version")
         if let token = KeychainStore.loadToken() {
             request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
@@ -62,6 +62,11 @@ final class GitHubAPI {
         let response: URLResponse
         do {
             (data, response) = try await session.data(for: makeRequest(url: url))
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch let error as URLError where error.code == .cancelled {
+            // 视图重建等引起的取消不是网络故障，统一按取消处理，上层静默。
+            throw CancellationError()
         } catch {
             throw GitHubAPIError.network(error.localizedDescription)
         }
@@ -151,7 +156,7 @@ final class GitHubAPI {
 
     // MARK: - 搜索
 
-    func searchRepositories(query: String, perPage: Int = 30) async throws -> [GHRepository] {
+    func searchRepositories(query: String, perPage: Int = 30, page: Int = 1) async throws -> [GHRepository] {
         let response = try await get(
             GHSearchResponse.self,
             url: apiURL(path: "/search/repositories", query: [
@@ -159,6 +164,7 @@ final class GitHubAPI {
                 URLQueryItem(name: "sort", value: "stars"),
                 URLQueryItem(name: "order", value: "desc"),
                 URLQueryItem(name: "per_page", value: "\(perPage)"),
+                URLQueryItem(name: "page", value: "\(max(1, page))"),
             ])
         )
         return response.items
@@ -191,6 +197,9 @@ final class GitHubAPI {
                     group.addTask {
                         do {
                             return try await self.verifiedStoreItem(repo: repo, includePrerelease: includePrerelease)
+                        } catch is CancellationError {
+                            // 单个子任务被取消只丢弃该仓库，不污染整批结果。
+                            return nil
                         } catch let error as GitHubAPIError {
                             if case .rateLimited = error { throw error }
                             return nil
@@ -216,9 +225,15 @@ final class GitHubAPI {
     func fetchRecommendations() async throws -> [Recommendation] {
         let url = URL(string: "https://raw.githubusercontent.com/sngxpro3/Getipa/main/recommendations.json")!
         var request = URLRequest(url: url)
-        request.setValue("Getipa/1.0.1 (iOS)", forHTTPHeaderField: "User-Agent")
+        request.setValue("Getipa/1.0.2 (iOS)", forHTTPHeaderField: "User-Agent")
         request.timeoutInterval = 15
-        let (data, response) = try await session.data(for: request)
+        let data: Data
+        let response: URLResponse
+        do {
+            (data, response) = try await session.data(for: request)
+        } catch let error as URLError where error.code == .cancelled {
+            throw CancellationError()
+        }
         guard let http = response as? HTTPURLResponse, http.statusCode == 200 else {
             throw GitHubAPIError.http((response as? HTTPURLResponse)?.statusCode ?? -1)
         }

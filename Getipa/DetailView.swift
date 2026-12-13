@@ -179,7 +179,7 @@ struct DetailView: View {
             if let progress = downloads.progressByURL[asset.browserDownloadURL] {
                 ProgressView(value: progress.fraction)
                 HStack {
-                    Text("下载中 \(Int(progress.fraction * 100))%（\(Format.fileSize(progress.receivedBytes)) / \(Format.fileSize(progress.totalBytes))）")
+                    Text("下载中 \(Int(progress.fraction * 100))%（\(Format.fileSize(progress.receivedBytes)) / \(Format.fileSize(progress.totalBytes))）\(progress.speedBytesPerSecond > 0 ? " · \(Format.speed(progress.speedBytesPerSecond))" : "")")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                     Spacer()

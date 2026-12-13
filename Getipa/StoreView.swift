@@ -23,6 +23,13 @@ struct StoreView: View {
             .task {
                 await viewModel.loadIfNeeded()
             }
+            .onAppear {
+                // 从设置页改完条数回来时，按新条数校准展示（不足自动扩池）。
+                viewModel.storeAppeared()
+            }
+            .onChange(of: viewModel.track) { _, _ in
+                viewModel.storeAppeared()
+            }
             .onChange(of: settings.hotPageSize) { _, _ in
                 viewModel.applyHotPageSize()
             }
@@ -69,9 +76,15 @@ struct StoreView: View {
                         TrackBanner(
                             icon: "flame.fill",
                             title: "热门精选",
-                            message: "根据 GitHub 仓库热度及星标数量随机推荐，每批 \(settings.hotPageSize) 个（可在「设置」调整为 3~10 个），点「换一批」随机换一组。",
+                            message: "根据 GitHub 仓库热度及星标数量随机推荐，每批 \(settings.hotPageSize) 个（可在「设置」调整为 3~10 个），点「换一批」换一组没看过的。",
                             colors: [.indigo, .purple]
                         )
+                        if let notice = viewModel.hotNotice {
+                            Label(notice, systemImage: "checkmark.circle")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
                         HStack {
                             if viewModel.hotFromCache {
                                 Label("本地缓存", systemImage: "clock.arrow.circlepath")
@@ -80,13 +93,21 @@ struct StoreView: View {
                             }
                             Spacer()
                             Button {
-                                withAnimation { viewModel.shuffleHot() }
+                                Task { await viewModel.shuffleHot() }
                             } label: {
-                                Label("换一批", systemImage: "arrow.triangle.2.circlepath")
-                                    .font(.subheadline.weight(.semibold))
+                                if viewModel.isShufflingHot {
+                                    HStack(spacing: 6) {
+                                        ProgressView().controlSize(.small)
+                                        Text("正在找新项目…")
+                                            .font(.subheadline.weight(.semibold))
+                                    }
+                                } else {
+                                    Label("换一批", systemImage: "arrow.triangle.2.circlepath")
+                                        .font(.subheadline.weight(.semibold))
+                                }
                             }
                             .buttonStyle(.bordered)
-                            .disabled(viewModel.hotPool.count <= 1)
+                            .disabled(viewModel.isShufflingHot || viewModel.isLoadingHot)
                         }
                     } else {
                         TrackBanner(

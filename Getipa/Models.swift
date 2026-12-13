@@ -345,6 +345,15 @@ enum Format {
         return formatter.string(fromByteCount: bytes)
     }
 
+    /// 下载速度，如 "1.2 MB/s"；速度为 0 时返回空串（界面不显示）。
+    static func speed(_ bytesPerSecond: Double) -> String {
+        guard bytesPerSecond > 0 else { return "" }
+        if bytesPerSecond >= 1024 * 1024 {
+            return String(format: "%.1f MB/s", bytesPerSecond / (1024 * 1024))
+        }
+        return String(format: "%.0f KB/s", bytesPerSecond / 1024)
+    }
+
     static func stars(_ count: Int) -> String {
         if count >= 10_000 {
             return String(format: "%.1f万", Double(count) / 10_000)

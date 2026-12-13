@@ -9,7 +9,7 @@ struct DownloadsView: View {
     var body: some View {
         NavigationStack {
             Group {
-                if library.downloads.isEmpty {
+                if library.downloads.isEmpty && downloads.progressByURL.isEmpty {
                     ScrollView {
                         EmptyStateView(
                             icon: "arrow.down.circle",
@@ -20,6 +20,15 @@ struct DownloadsView: View {
                     }
                 } else {
                     List {
+                        if !downloads.progressByURL.isEmpty {
+                            Section("正在下载") {
+                                ForEach(Array(downloads.progressByURL.keys.sorted()), id: \.self) { url in
+                                    if let progress = downloads.progressByURL[url] {
+                                        activeRow(url: url, progress: progress)
+                                    }
+                                }
+                            }
+                        }
                         Section {
                             ForEach(library.downloads) { item in
                                 row(item)
@@ -63,6 +72,26 @@ struct DownloadsView: View {
                 Text(downloads.lastCompletedMessage ?? "")
             }
         }
+    }
+
+    private func activeRow(url: String, progress: DownloadManager.Progress) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text(progress.assetName)
+                    .font(.subheadline.weight(.semibold))
+                    .lineLimit(2)
+                Spacer()
+                Button("取消") {
+                    downloads.cancelDownload(url: url)
+                }
+                .font(.caption)
+            }
+            ProgressView(value: progress.fraction)
+            Text("下载中 \(Int(progress.fraction * 100))%（\(Format.fileSize(progress.receivedBytes)) / \(Format.fileSize(progress.totalBytes))）\(progress.speedBytesPerSecond > 0 ? " · \(Format.speed(progress.speedBytesPerSecond))" : "")")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+        .padding(.vertical, 4)
     }
 
     private func row(_ item: DownloadedItem) -> some View {

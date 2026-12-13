@@ -96,7 +96,7 @@ final class DownloadManager: NSObject, ObservableObject {
     /// taskIdentifier -> (job, 分块下标；单连接为 -1, generation)
     // 以下两项被 delegate 后台队列访问，靠 lock 自行保护，故标 nonisolated(unsafe)。
     nonisolated(unsafe) private var jobByTaskID: [Int: (job: Job, chunk: Int, generation: Int)] = [:]
-    nonisolated(unsafe) private let lock = NSLock()
+    private let lock = NSLock()
     /// Range 探测任务的 continuation（taskIdentifier -> continuation），lock 保护。
     nonisolated(unsafe) private var probeContinuations: [Int: CheckedContinuation<Int64?, Never>] = [:]
 
@@ -110,7 +110,7 @@ final class DownloadManager: NSObject, ObservableObject {
     }()
 
 
-    private static func makeConfiguration() -> URLSessionConfiguration {
+    nonisolated private static func makeConfiguration() -> URLSessionConfiguration {
         let config = URLSessionConfiguration.default
         config.timeoutIntervalForRequest = 60
         config.timeoutIntervalForResource = 6 * 3600

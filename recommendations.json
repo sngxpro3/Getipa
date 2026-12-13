@@ -1,1 +1,54 @@
-{"items":[{"category":"工具","note":"少年歌行pro 自研的 T9 拼音拨号器，首字母与全拼双方案找联系人，侧载党必备。","order":1,"owner":"sngxpro3","repo":"t9-dialer"}],"version":1}
+{
+  "version": 1,
+  "items": [
+    {
+      "owner": "sngxpro3",
+      "repo": "t9-dialer",
+      "note": "少年歌行pro 自研的 T9 拼音拨号器，首字母与全拼双方案找联系人，侧载党必备。",
+      "category": "工具",
+      "order": 1
+    },
+    {
+      "owner": "LinkPass888",
+      "repo": "AirBeep",
+      "note": "自定义 iPhone 录音提示音，通话录音不再尴尬出声，小而美的侧载工具。",
+      "category": "工具",
+      "order": 2
+    },
+    {
+      "owner": "huami1314",
+      "repo": "WCLab",
+      "note": "微信实验室：在 iPhone 上开关微信灰度实验，不注入、不重签、不越狱。",
+      "category": "微信工具",
+      "order": 3
+    },
+    {
+      "owner": "mengangs",
+      "repo": "ipadn",
+      "note": "经典 App Store IPA 下载安装器，抓取应用安装包与旧版本的好帮手。",
+      "category": "下载工具",
+      "order": 4
+    },
+    {
+      "owner": "kolbicz",
+      "repo": "WQFiles",
+      "note": "免越狱文件浏览器，应用数据管理与缓存清理，iOS 15 到 27 都能用。",
+      "category": "文件管理",
+      "order": 5
+    },
+    {
+      "owner": "huami1314",
+      "repo": "Facet",
+      "note": "钱包卡面、状态栏与系统界面自定义美化，让 iPhone 更有个性。",
+      "category": "系统美化",
+      "order": 6
+    },
+    {
+      "owner": "iiranlin",
+      "repo": "CatLoc",
+      "note": "iPhone 虚拟定位工具，支持外设硬件定位，位置随心切换。",
+      "category": "虚拟定位",
+      "order": 7
+    }
+  ]
+}

@@ -11,7 +11,7 @@
     {
       "owner": "YangJiiii",
       "repo": "blobswap",
-      "note": "iOS 17.0–27.3 沙盒逃逸激活助手（hotd0g），为其他应用开启沙盒外文件访问；需带 Siri 权限的付费证书，免费证书不可用。",
+      "note": "iOS 17.0–27.3 沙盒逃逸激活助手（hotd0g），为其他应用开启沙盒外文件访问；需带 Siri 权限的付费证书，免费证书不可用。 hotd0g v1.1 现已更新。只需激活一次，之后使用 hotd0g 的工具就无需使用与你的签名证书绑定的精确 Bundle ID。",
       "category": "系统工具",
       "order": 2
     },

@@ -248,3 +248,78 @@ struct TrackBanner: View {
         .shadow(color: .black.opacity(0.10), radius: 8, y: 3)
     }
 }
+
+/// 按 owner/repo 加载项目详情的中转视图：
+/// 已下载/更新页只有仓库标识，先拉取仓库并验证 IPA，再进入 DetailView。
+struct ProjectDetailLoaderView: View {
+    let owner: String
+    let repo: String
+    let fullName: String
+
+    @State private var item: StoreItem?
+    @State private var errorMessage: String?
+    @State private var isLoading = false
+
+    var body: some View {
+        Group {
+            if let item {
+                DetailView(item: item)
+            } else if let errorMessage {
+                VStack(spacing: 14) {
+                    EmptyStateView(
+                        icon: "exclamationmark.triangle",
+                        title: "无法打开项目详情",
+                        message: errorMessage
+                    )
+                    Button("重试") {
+                        Task { await load() }
+                    }
+                    .buttonStyle(.borderedProminent)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(Color(.systemGroupedBackground))
+                .navigationTitle(repo)
+                .navigationBarTitleDisplayMode(.inline)
+            } else {
+                VStack(spacing: 12) {
+                    ProgressView()
+                    Text("正在加载 \(fullName)…")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(Color(.systemGroupedBackground))
+                .navigationTitle(repo)
+                .navigationBarTitleDisplayMode(.inline)
+            }
+        }
+        .task {
+            if item == nil, !isLoading {
+                await load()
+            }
+        }
+    }
+
+    @MainActor
+    private func load() async {
+        guard !isLoading else { return }
+        isLoading = true
+        errorMessage = nil
+        defer { isLoading = false }
+        do {
+            let repository = try await GitHubAPI.shared.repository(owner: owner, repo: repo)
+            if let loaded = try await GitHubAPI.shared.verifiedStoreItem(
+                repo: repository,
+                includePrerelease: AppSettings.shared.includePrerelease) {
+                item = loaded
+            } else {
+                errorMessage = "\(fullName) 的最新 Release 没有 IPA 资产，已按规则过滤，无法打开版本下载详情。"
+            }
+        } catch is CancellationError {
+            // 页面已离开，静默。
+        } catch {
+            errorMessage = (error as? LocalizedError)?.errorDescription
+                ?? error.localizedDescription
+        }
+    }
+}

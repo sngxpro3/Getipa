@@ -4,6 +4,8 @@ struct UpdatesView: View {
     @ObservedObject private var library = LibraryStore.shared
     /// 待确认取消监控的项目（弹窗防误触）。
     @State private var cancelCandidate: TrackedItem?
+    /// 待手动确认已装版本的项目（长按弹出版本列表）。
+    @State private var versionCandidate: TrackedItem?
 
     var body: some View {
         NavigationStack {
@@ -86,6 +88,9 @@ struct UpdatesView: View {
             } message: {
                 Text("取消后该项目从监控列表移除，不再检查更新；已下载文件和收藏不受影响。只想暂时不提醒可用「暂停监控」。")
             }
+            .sheet(item: $versionCandidate) { item in
+                ManualVersionPickerView(item: item)
+            }
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {
@@ -125,6 +130,9 @@ struct UpdatesView: View {
                 if item.isFavorite {
                     Image(systemName: "heart.fill").foregroundStyle(.pink)
                 }
+                Image(systemName: "chevron.right")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.tertiary)
             }
             HStack(spacing: 10) {
                 Button {
@@ -153,6 +161,9 @@ struct UpdatesView: View {
             }
         }
         .padding(.vertical, 6)
+        .contentShape(Rectangle())
+        .background(detailLink(item))
+        .contextMenu { manualVersionMenu(item) }
     }
 
     private func trackedRow(_ item: TrackedItem) -> some View {
@@ -209,5 +220,156 @@ struct UpdatesView: View {
         }
         .padding(.vertical, 4)
         .opacity(item.isPaused ? 0.55 : 1)
+        .contentShape(Rectangle())
+        .background(detailLink(item))
+        .contextMenu { manualVersionMenu(item) }
+    }
+
+    /// 整行点击进项目版本下载详情（背景链接，行内按钮与左滑不受影响）。
+    private func detailLink(_ item: TrackedItem) -> some View {
+        NavigationLink {
+            ProjectDetailLoaderView(owner: item.owner, repo: item.repo,
+                                    fullName: item.repoFullName)
+        } label: {
+            EmptyView()
+        }
+        .opacity(0)
+    }
+
+    /// 长按菜单：手动确认已装版本。Getipa 自身版本跟随 App，禁用手动改。
+    @ViewBuilder
+    private func manualVersionMenu(_ item: TrackedItem) -> some View {
+        if item.isSelf {
+            Text("Getipa 已知版本跟随当前 App 版本")
+        } else {
+            Button {
+                versionCandidate = item
+            } label: {
+                Label("手动确认已装版本", systemImage: "checkmark.seal")
+            }
+        }
+    }
+}
+
+/// 手动确认已装版本：列出该仓库全部 Release 版本号，点选实际已装的那个。
+/// 用于纠正「安装失败却被标记为最新、不再提醒」。
+struct ManualVersionPickerView: View {
+    let item: TrackedItem
+
+    @ObservedObject private var library = LibraryStore.shared
+    @Environment(\.dismiss) private var dismiss
+    @State private var releases: [GHRelease] = []
+    @State private var isLoading = false
+    @State private var errorMessage: String?
+
+    private var currentKnownTag: String {
+        library.tracked.first { $0.id == item.id }?.knownTag ?? item.knownTag
+    }
+
+    var body: some View {
+        NavigationStack {
+            Group {
+                if isLoading && releases.isEmpty {
+                    VStack(spacing: 12) {
+                        ProgressView()
+                        Text("正在加载版本号…")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else if let errorMessage, releases.isEmpty {
+                    VStack(spacing: 14) {
+                        EmptyStateView(
+                            icon: "exclamationmark.triangle",
+                            title: "版本号加载失败",
+                            message: errorMessage
+                        )
+                        Button("重试") {
+                            Task { await load() }
+                        }
+                        .buttonStyle(.borderedProminent)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else if releases.isEmpty {
+                    EmptyStateView(
+                        icon: "tag",
+                        title: "没有可选择的版本",
+                        message: "该仓库没有公开 Release，无法手动确认已装版本。"
+                    )
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    List {
+                        Section {
+                            ForEach(releases) { release in
+                                Button {
+                                    library.setKnownVersion(item, release: release)
+                                    dismiss()
+                                } label: {
+                                    HStack(spacing: 8) {
+                                        VStack(alignment: .leading, spacing: 3) {
+                                            Text(release.tagName)
+                                                .font(.body.weight(.semibold))
+                                                .foregroundStyle(.primary)
+                                            Text("\(Format.date(release.publishedAt))\(release.ipaAssets.isEmpty ? " · 无 IPA 资产" : "")")
+                                                .font(.caption)
+                                                .foregroundStyle(.secondary)
+                                        }
+                                        Spacer()
+                                        if release.prerelease {
+                                            Badge(text: "预发布", color: .orange)
+                                        }
+                                        if release.tagName == item.latestTag {
+                                            Badge(text: "最新", color: .green)
+                                        }
+                                        if release.tagName == currentKnownTag {
+                                            Image(systemName: "checkmark.circle.fill")
+                                                .foregroundStyle(.green)
+                                                .accessibilityLabel("当前已知版本")
+                                        }
+                                    }
+                                    .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        } header: {
+                            Text("点选你实际已安装的版本")
+                        } footer: {
+                            Text("当前已知版本 \(currentKnownTag)。选低于最新版的版本号后，将重新显示有更新并提醒；选最新版则不再提醒。")
+                        }
+                    }
+                }
+            }
+            .background(Color(.systemGroupedBackground))
+            .navigationTitle("确认已装版本")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("取消") { dismiss() }
+                }
+            }
+            .task {
+                if releases.isEmpty, !isLoading {
+                    await load()
+                }
+            }
+        }
+    }
+
+    private func load() async {
+        guard !isLoading else { return }
+        isLoading = true
+        errorMessage = nil
+        defer { isLoading = false }
+        do {
+            // 列全部版本号（含预发布并标注），草稿不展示。
+            let list = try await GitHubAPI.shared.releaseList(
+                owner: item.owner, repo: item.repo, perPage: 100)
+            releases = list.filter { !$0.draft }
+        } catch is CancellationError {
+            // 页面已关闭，静默。
+        } catch {
+            errorMessage = (error as? LocalizedError)?.errorDescription
+                ?? error.localizedDescription
+        }
     }
 }

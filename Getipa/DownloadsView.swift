@@ -112,6 +112,9 @@ struct DownloadsView: View {
                         .foregroundStyle(.secondary)
                 }
                 Spacer()
+                Image(systemName: "chevron.right")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.tertiary)
             }
             if item.checksumOK == false {
                 Label("SHA256 与 GitHub 记录不符，请谨慎使用", systemImage: "exclamationmark.triangle.fill")
@@ -141,5 +144,16 @@ struct DownloadsView: View {
             }
         }
         .padding(.vertical, 6)
+        .contentShape(Rectangle())
+        // 整行点击进项目版本下载详情；行内按钮与左滑删除不受影响。
+        .background(
+            NavigationLink {
+                ProjectDetailLoaderView(owner: item.owner, repo: item.repo,
+                                        fullName: item.repoFullName)
+            } label: {
+                EmptyView()
+            }
+            .opacity(0)
+        )
     }
 }

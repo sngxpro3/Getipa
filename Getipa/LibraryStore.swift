@@ -23,7 +23,7 @@ final class LibraryStore: ObservableObject {
     /// 启动时确保监控列表里有自身条目，已知版本以当前 Bundle 版本为准；
     /// 自身条目不可暂停、不可取消（见 togglePause / removeTracked 的守卫）。
     private func ensureSelfTracked() {
-        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0.6"
+        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0.7"
         let currentTag = "v\(version)"
         if let index = tracked.firstIndex(where: { $0.isSelf }) {
             var changed = false
@@ -198,6 +198,23 @@ final class LibraryStore: ObservableObject {
         tracked[index].knownAssetName = tracked[index].latestAssetName
         tracked[index].knownDigest = tracked[index].latestDigest
         persistTracked()
+    }
+
+    /// 手动确认实际已装版本：纠正「安装失败却被标记为最新」的情况。
+    /// knownTag 改为用户点选的 tag 后 hasUpdate 自动重算：
+    /// 低于最新则重新显示有更新并补发一次通知，等于最新则不再提醒。
+    /// Getipa 自身已知版本跟随当前 App 版本，不允许手动改。
+    func setKnownVersion(_ item: TrackedItem, release: GHRelease) {
+        guard !item.isSelf,
+              let index = tracked.firstIndex(where: { $0.id == item.id }) else { return }
+        tracked[index].knownTag = release.tagName
+        tracked[index].knownAssetName = release.ipaAssets.first?.name
+        tracked[index].knownDigest = release.ipaAssets.first?.sha256Hex
+        persistTracked()
+        if tracked[index].hasUpdate && !tracked[index].isPaused {
+            NotificationManager.requestAuthorizationIfNeeded()
+            NotificationManager.notifyUpdate(item: tracked[index])
+        }
     }
 
     /// 取消监控（与暂停/恢复并列）：从监控列表移除，

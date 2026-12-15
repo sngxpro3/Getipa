@@ -24,7 +24,7 @@ final class LibraryStore: ObservableObject {
     /// 自身条目不可暂停、不可取消监控（见 togglePause / cancelMonitoring 的守卫），
     /// 启动时强制恢复为监控中，兜底旧数据或异常状态。
     private func ensureSelfTracked() {
-        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0.9"
+        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.1.0"
         let currentTag = "v\(version)"
         if let index = tracked.firstIndex(where: { $0.isSelf }) {
             var changed = false
@@ -92,9 +92,26 @@ final class LibraryStore: ObservableObject {
         downloads.removeAll { $0.id == item.id }
         downloads.insert(item, at: 0)
         persistDownloads()
+        // 软件源下载的合成记录（owner 为 "source"/「软件源」，或 repoFullName /
+        // 下载链接命中已有源条目）不走 GitHub upsert：源条目由
+        // trackSourceDownloaded 维护，避免生成一条 GitHub 形态的重复条目
+        // 或覆盖源条目的指纹/源字段。下载记录本身照常保留。
+        guard !isSourceDownloadRecord(item) else { return }
         upsertTracked(owner: item.owner, repo: item.repo, repoFullName: item.repoFullName,
                       avatarURL: item.avatarURL, knownTag: item.tag,
                       assetName: item.assetName, digest: item.sha256, favorite: nil)
+    }
+
+    /// 下载记录是否属于软件源（合成标记或命中已有源条目）。
+    func isSourceDownloadRecord(_ item: DownloadedItem) -> Bool {
+        let owner = item.owner.lowercased()
+        if owner == SourceTrackedID.owner || item.owner == "软件源" { return true }
+        return tracked.contains { trackedItem in
+            trackedItem.isSourceItem
+                && (trackedItem.repoFullName == item.repoFullName
+                    || trackedItem.sourceDownloadURL == item.downloadURL
+                    || trackedItem.latestAssetURL == item.downloadURL)
+        }
     }
 
     func deleteDownload(_ item: DownloadedItem) {
@@ -166,7 +183,12 @@ final class LibraryStore: ObservableObject {
         if favorite {
             restoreMonitoring(at: index)
         } else if !tracked[index].isSelf {
-            if downloads.contains(where: { $0.repoFullName.lowercased() == tracked[index].id }) {
+            if tracked[index].isSourceItem {
+                // 源条目取消收藏一律保留为监控条目（放宽「已下载保留」判断）：
+                // 合成下载记录的形态不完全可控，宁可保留监控也不误删收藏条目；
+                // 用户仍可另行取消监控将其移除。
+                restoreMonitoring(at: index)
+            } else if downloads.contains(where: { $0.repoFullName.lowercased() == tracked[index].id }) {
                 restoreMonitoring(at: index)
             } else {
                 tracked.remove(at: index)
@@ -224,6 +246,150 @@ final class LibraryStore: ObservableObject {
         NotificationManager.requestAuthorizationIfNeeded()
     }
 
+    // MARK: - 软件源收藏 / 监控
+
+    /// 源条目在 tracked 中的下标：先按稳定 slug id，再按 sourceURL+appKey 兜底
+    /// （源地址大小写差异等情况下仍能命中已有条目，不断链）。
+    private func sourceTrackedIndex(source: SoftwareSource, app: SourceApp) -> Int? {
+        let id = SourceTrackedID.itemID(sourceURL: source.url, appKey: app.key)
+        if let index = tracked.firstIndex(where: { $0.id == id }) { return index }
+        return tracked.firstIndex {
+            $0.isSourceItem
+                && $0.sourceURL?.lowercased() == source.url.lowercased()
+                && $0.sourceAppKey == app.key
+        }
+    }
+
+    func isFavoriteSourceApp(source: SoftwareSource, app: SourceApp) -> Bool {
+        guard let index = sourceTrackedIndex(source: source, app: app) else { return false }
+        return tracked[index].isFavorite
+    }
+
+    /// 收藏/取消收藏源应用，规则与 GitHub 收藏一致（applyFavorite）：
+    /// 收藏恢复监控；取消收藏保留为监控条目（见 applyFavorite 源条目放宽）。
+    /// 新建条目已知版本 = 当前最新版本/指纹，收藏当下不误报更新。
+    func toggleFavoriteSourceApp(source: SoftwareSource, app: SourceApp) {
+        if let index = sourceTrackedIndex(source: source, app: app) {
+            let becomingFavorite = !tracked[index].isFavorite
+            // 先同步源字段与最新信息（不推进 known，避免吞掉待提醒的更新），
+            // 再走统一收藏规则。
+            syncSourceFields(at: index, source: source, app: app)
+            applyFavorite(at: index, becomingFavorite)
+            persistTracked()
+            if becomingFavorite {
+                NotificationManager.requestAuthorizationIfNeeded()
+            }
+        } else {
+            upsertSourceTracked(source: source, app: app,
+                                version: app.latestVersion,
+                                favorite: true, advanceKnown: true)
+            NotificationManager.requestAuthorizationIfNeeded()
+        }
+    }
+
+    /// 源应用一键转入 LCSign 后纳入监控（不改变收藏状态），
+    /// 已知版本直接设为转入的该版本/指纹。
+    func trackSourceImported(source: SoftwareSource, app: SourceApp, version: SourceVersion) {
+        upsertSourceTracked(source: source, app: app, version: version,
+                            favorite: nil, advanceKnown: true)
+        NotificationManager.requestAuthorizationIfNeeded()
+    }
+
+    /// 源应用本地下载完成后纳入监控，已知版本推进到下载的该版本/指纹。
+    func trackSourceDownloaded(source: SoftwareSource, app: SourceApp, version: SourceVersion) {
+        upsertSourceTracked(source: source, app: app, version: version,
+                            favorite: nil, advanceKnown: true)
+    }
+
+    /// 源条目统一 upsert：已有条目更新源字段/名称/图标并恢复监控；
+    /// advanceKnown 时（下载/导入/新建收藏）known 直接设为 version 的版本与指纹，
+    /// 否则 known 只前进不后退。latest* 始终同步为源内当前最新版本，
+    /// 下载的是旧版时 hasUpdate 仍能正确显示有更新。
+    private func upsertSourceTracked(source: SoftwareSource, app: SourceApp,
+                                     version: SourceVersion?,
+                                     favorite: Bool?, advanceKnown: Bool) {
+        if let index = sourceTrackedIndex(source: source, app: app) {
+            syncSourceFields(at: index, source: source, app: app)
+            if let favorite { tracked[index].isFavorite = favorite }
+            restoreMonitoring(at: index)
+            if advanceKnown, let version {
+                advanceKnownVersion(at: index, to: version)
+            }
+        } else {
+            let latest = app.latestVersion
+            tracked.append(TrackedItem(
+                owner: SourceTrackedID.owner,
+                repo: SourceTrackedID.repoSlug(sourceURL: source.url, appKey: app.key),
+                repoFullName: app.name,
+                avatarURL: app.iconURL ?? source.iconURL,
+                isFavorite: favorite ?? false,
+                knownTag: version?.version ?? "",
+                knownAssetName: version.map { Self.fileName(of: $0.downloadURL) },
+                knownDigest: version?.sha256,
+                latestTag: latest.map { Self.sourceLatestTag(for: $0) },
+                latestAssetName: latest.map { Self.fileName(of: $0.downloadURL) },
+                latestAssetURL: latest?.downloadURL,
+                latestAssetSize: latest?.size,
+                latestDigest: latest?.sha256,
+                latestPublishedAt: latest?.date,
+                lastCheckedAt: nil,
+                isPaused: false, isMonitoring: true,
+                sourceKind: source.kind.rawValue,
+                sourceURL: source.url,
+                sourceAppKey: app.key,
+                bundleIdentifier: app.bundleIdentifier,
+                sourceDownloadURL: version?.downloadURL ?? latest?.downloadURL,
+                knownFingerprint: version?.fingerprint,
+                latestFingerprint: latest?.fingerprint
+            ))
+        }
+        persistTracked()
+    }
+
+    /// 同步源字段/名称/图标与 latest*（不触碰 known 与收藏/监控状态）。
+    private func syncSourceFields(at index: Int, source: SoftwareSource, app: SourceApp) {
+        tracked[index].repoFullName = app.name
+        if let icon = app.iconURL ?? source.iconURL { tracked[index].avatarURL = icon }
+        tracked[index].sourceKind = source.kind.rawValue
+        tracked[index].sourceURL = source.url
+        tracked[index].sourceAppKey = app.key
+        if let bundleIdentifier = app.bundleIdentifier {
+            tracked[index].bundleIdentifier = bundleIdentifier
+        }
+        if let latest = app.latestVersion {
+            tracked[index].latestTag = Self.sourceLatestTag(for: latest)
+            tracked[index].latestAssetName = Self.fileName(of: latest.downloadURL)
+            tracked[index].latestAssetURL = latest.downloadURL
+            tracked[index].latestAssetSize = latest.size
+            tracked[index].latestDigest = latest.sha256
+            tracked[index].latestPublishedAt = latest.date
+            tracked[index].latestFingerprint = latest.fingerprint
+        }
+    }
+
+    /// known 直接推进到用户实际拿到的版本（下载/导入）。
+    private func advanceKnownVersion(at index: Int, to version: SourceVersion) {
+        tracked[index].knownTag = version.version
+        tracked[index].knownAssetName = Self.fileName(of: version.downloadURL)
+        tracked[index].knownDigest = version.sha256
+        tracked[index].knownFingerprint = version.fingerprint
+        tracked[index].sourceDownloadURL = version.downloadURL
+    }
+
+    /// 源最新版本的 latestTag 展示值：无版本号时用占位文案，靠指纹判定更新。
+    static func sourceLatestTag(for version: SourceVersion) -> String {
+        version.version.trimmingCharacters(in: .whitespaces).isEmpty
+            ? TrackedItem.sourceFileUpdatedTag
+            : version.version
+    }
+
+    static func fileName(of urlString: String) -> String {
+        let path = URL(string: urlString)?.path ?? urlString
+        let last = (path as NSString).lastPathComponent
+        let decoded = last.removingPercentEncoding ?? last
+        return decoded.isEmpty ? "app.ipa" : decoded
+    }
+
     /// 收藏段取消/恢复收藏，规则见 applyFavorite，
     /// 与详情页 toggleFavorite 一致。
     func setFavorite(_ item: TrackedItem, _ favorite: Bool) {
@@ -243,8 +409,26 @@ final class LibraryStore: ObservableObject {
 
     /// 用户已把新版转入 LCSign（或手动忽略）后，把已知版本推进到最新。
     func markUpdateHandled(_ item: TrackedItem) {
-        guard let index = tracked.firstIndex(where: { $0.id == item.id }),
-              let latestTag = tracked[index].latestTag else { return }
+        guard let index = tracked.firstIndex(where: { $0.id == item.id }) else { return }
+        if tracked[index].isSourceItem {
+            // 源条目同时推进指纹；latestTag 为「文件已更新」占位时 knownTag
+            // 置空串，之后纯靠指纹判定，不把占位文案当版本号存。
+            if let latestFingerprint = tracked[index].latestFingerprint {
+                tracked[index].knownFingerprint = latestFingerprint
+            }
+            if let latestTag = tracked[index].latestTag {
+                tracked[index].knownTag = latestTag == TrackedItem.sourceFileUpdatedTag
+                    ? "" : latestTag
+            }
+            tracked[index].knownAssetName = tracked[index].latestAssetName
+            tracked[index].knownDigest = tracked[index].latestDigest
+            if let latestAssetURL = tracked[index].latestAssetURL {
+                tracked[index].sourceDownloadURL = latestAssetURL
+            }
+            persistTracked()
+            return
+        }
+        guard let latestTag = tracked[index].latestTag else { return }
         tracked[index].knownTag = latestTag
         tracked[index].knownAssetName = tracked[index].latestAssetName
         tracked[index].knownDigest = tracked[index].latestDigest
@@ -256,7 +440,8 @@ final class LibraryStore: ObservableObject {
     /// 低于最新则重新显示有更新并补发一次通知，等于最新则不再提醒。
     /// Getipa 自身已知版本跟随当前 App 版本，不允许手动改。
     func setKnownVersion(_ item: TrackedItem, release: GHRelease) {
-        guard !item.isSelf,
+        // 手动确认已装版本仅 GitHub 条目（源条目靠版本/指纹自动判定）。
+        guard !item.isSelf, !item.isSourceItem,
               let index = tracked.firstIndex(where: { $0.id == item.id }) else { return }
         tracked[index].knownTag = release.tagName
         tracked[index].knownAssetName = release.ipaAssets.first?.name
@@ -287,6 +472,7 @@ final class LibraryStore: ObservableObject {
             tracked[index].latestAssetSize = nil
             tracked[index].latestDigest = nil
             tracked[index].latestPublishedAt = nil
+            tracked[index].latestFingerprint = nil
         } else {
             tracked.remove(at: index)
         }
@@ -334,8 +520,12 @@ final class LibraryStore: ObservableObject {
         var newlyFound: [TrackedItem] = []
         var rateLimited = false
 
-        // 只检查实际监控中的项目：已暂停与已取消监控（仅收藏）的跳过。
-        for snapshot in tracked where snapshot.isActivelyMonitored {
+        // 先查软件源条目、再查 GitHub 条目：GitHub 限额 break 不影响
+        // 已处理完的源条目结果与通知。只检查实际监控中的项目：
+        // 已暂停与已取消监控（仅收藏）的跳过。
+        newlyFound.append(contentsOf: await checkSourceUpdates())
+
+        for snapshot in tracked where snapshot.isActivelyMonitored && !snapshot.isSourceItem {
             do {
                 let release = try await api.latestRelease(
                     owner: snapshot.owner, repo: snapshot.repo,
@@ -397,7 +587,51 @@ final class LibraryStore: ObservableObject {
         }
         return newlyFound.count
     }
+
+    /// 软件源条目更新检查：不走 GitHub API。
+    /// 同一源多条目只刷新一次；源已删除/停用则跳过并保留条目；
+    /// 刷新失败时 SourceStore 保留缓存，这里读缓存比对（不误报）。
+    private func checkSourceUpdates() async -> [TrackedItem] {
+        var newlyFound: [TrackedItem] = []
+        let sourceSnapshots = tracked.filter { $0.isActivelyMonitored && $0.isSourceItem }
+        guard !sourceSnapshots.isEmpty else { return newlyFound }
+
+        // 按源地址去重刷新（停用/已删除的源不刷新）。
+        var refreshedSourceIDs = Set<String>()
+        for snapshot in sourceSnapshots {
+            guard let sourceURL = snapshot.sourceURL,
+                  let source = SourceStore.shared.source(url: sourceURL),
+                  source.isEnabled,
+                  !refreshedSourceIDs.contains(source.id) else { continue }
+            refreshedSourceIDs.insert(source.id)
+            await SourceStore.shared.refresh(source)
+        }
+
+        for snapshot in sourceSnapshots {
+            guard let sourceURL = snapshot.sourceURL,
+                  let appKey = snapshot.sourceAppKey,
+                  let source = SourceStore.shared.source(url: sourceURL),
+                  source.isEnabled,
+                  let app = SourceStore.shared.app(sourceURL: sourceURL, key: appKey),
+                  let latest = app.latestVersion,
+                  let index = tracked.firstIndex(where: { $0.id == snapshot.id }),
+                  tracked[index].isActivelyMonitored else { continue }
+            let wasUpdate = tracked[index].hasUpdate
+            let previousLatestTag = tracked[index].latestTag
+            let previousFingerprint = tracked[index].latestFingerprint
+            syncSourceFields(at: index, source: source, app: app)
+            tracked[index].lastCheckedAt = Date()
+            if tracked[index].hasUpdate
+                && (!wasUpdate
+                    || previousLatestTag != tracked[index].latestTag
+                    || previousFingerprint != tracked[index].latestFingerprint) {
+                newlyFound.append(tracked[index])
+            }
+        }
+        return newlyFound
+    }
 }
+
 
 // MARK: - 本地通知
 
@@ -434,7 +668,7 @@ enum NotificationManager {
     static func notifyUpdate(item: TrackedItem) {
         let content = UNMutableNotificationContent()
         content.title = "Getipa 发现更新"
-        content.body = "\(item.repoFullName) 有新版本 \(item.latestTag ?? "")（当前已知 \(item.knownTag)），打开 Getipa 可一键转入 LCSign。"
+        content.body = "\(item.repoFullName) 有新版本 \(item.latestTag ?? "")（当前已知 \(item.knownTag.isEmpty ? "版本未知" : item.knownTag)），打开 Getipa 可一键转入 LCSign。"
         content.sound = .default
         let request = UNNotificationRequest(
             identifier: "update-\(item.id)-\(item.latestTag ?? "")",
@@ -474,7 +708,7 @@ final class SelfUpdateManager: ObservableObject {
     }
 
     var currentTag: String {
-        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0.9"
+        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.1.0"
         return "v\(version)"
     }
 

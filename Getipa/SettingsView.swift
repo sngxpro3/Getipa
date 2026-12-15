@@ -19,7 +19,7 @@ struct SettingsView: View {
     @State private var speedTestTask: Task<Void, Never>?
 
     static var versionText: String {
-        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0.9"
+        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.1.0"
         let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "10"
         return "v\(version) (\(build))"
     }
@@ -228,7 +228,7 @@ struct SettingsView: View {
                         Label("导入备份（JSON）", systemImage: "square.and.arrow.down")
                     }
                     .disabled(library.isCheckingUpdates)
-                    Text("备份包含收藏/监控条目、已屏蔽项目、搜索历史和主要设置（镜像开关与前缀、每页条数、预发布、下载完成提醒），不包含 GitHub Token，也不包含已下载的 IPA 文件。导出经分享页保存到「文件」等位置；导入按条目合并恢复（同项目以导入为准，设置直接覆盖），不会清空本地现有数据。导入后请立即重启 Getipa 使监控与搜索历史生效，重启前不要先下载、收藏或搜索，以免旧状态覆盖导入结果。")
+                    Text("备份包含收藏/监控条目、软件源、已屏蔽项目、搜索历史和主要设置（镜像开关与前缀、每页条数、预发布、下载完成提醒），不包含 GitHub Token，也不包含已下载的 IPA 文件。导出经分享页保存到「文件」等位置；导入按条目合并恢复（同项目/同软件源以导入为准，设置直接覆盖），不会清空本地现有数据，旧版（v1）备份也可导入。软件源、屏蔽与设置导入后即时生效；监控与搜索历史需导入后立即重启 Getipa 生效，重启前不要先下载、收藏或搜索，以免旧状态覆盖导入结果。")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -407,11 +407,12 @@ struct SettingsView: View {
             lines.append("导出时间：\(Format.date(exportedAt))")
         }
         lines.append("将合并恢复：监控/收藏 \(backup.trackedItems.count) 条、"
+            + "软件源 \(backup.softwareSources.count) 个、"
             + "屏蔽 \(backup.blockedRepos.count) 条、"
             + "搜索历史 \(backup.searchHistory.count) 条，"
             + "主要设置将被覆盖（GitHub Token 不受影响）。")
-        lines.append("同项目以导入内容为准，本地独有条目保留，不会清空现有数据。"
-            + "导入后请立即重启 Getipa 使监控与搜索历史生效。")
+        lines.append("同项目/同软件源以导入内容为准，本地独有条目保留，不会清空现有数据。"
+            + "软件源即时生效；导入后请立即重启 Getipa 使监控与搜索历史生效。")
         return lines.joined(separator: "\n")
     }
 
@@ -423,7 +424,7 @@ struct SettingsView: View {
             message = summary
                 + "\n\n请立即重启 Getipa（从后台划掉后重新打开）使监控与搜索历史生效；"
                 + "重启前不要先下载、收藏或搜索，以免旧状态覆盖导入结果。"
-                + "屏蔽列表与设置已即时生效。"
+                + "软件源、屏蔽列表与设置已即时生效。"
         } catch {
             message = (error as? LocalizedError)?.errorDescription
                 ?? "导入失败：\(error.localizedDescription)"

@@ -65,13 +65,17 @@ struct StoreView: View {
     /// 单类换一批后整批都是该类，过滤结果即整批，凑不满时少于每页条数），
     /// 推荐页只渲染前 recommendedVisibleCount 个，避免一次性渲染全部卡片。
     private var displayedItems: [StoreItem] {
-        if viewModel.track == .hot {
+        switch viewModel.track {
+        case .hot:
             guard viewModel.hotCategory != .all else { return viewModel.hotItems }
             return viewModel.hotItems.filter {
                 HotCategoryClassifier.classify(item: $0) == viewModel.hotCategory
             }
+        case .recommended:
+            return Array(viewModel.recommendedItems.prefix(recommendedVisibleCount))
+        case .sources:
+            return [] // 软件源页不走 StoreItem 列表，见 SourcesView
         }
-        return Array(viewModel.recommendedItems.prefix(recommendedVisibleCount))
     }
 
     /// 热门分类筛选 chips：全部/工具/影音/游戏/系统/其他，下方一行分类 tips。
@@ -111,8 +115,29 @@ struct StoreView: View {
 
     @ViewBuilder
     private var content: some View {
-        let items = viewModel.track == .hot ? viewModel.hotItems : viewModel.recommendedItems
-        let loading = viewModel.track == .hot ? viewModel.isLoadingHot : viewModel.isLoadingRecommended
+        switch viewModel.track {
+        case .sources:
+            SourcesView()
+        case .hot, .recommended:
+            storeContent
+        }
+    }
+
+    @ViewBuilder
+    private var storeContent: some View {
+        let items: [StoreItem]
+        let loading: Bool
+        switch viewModel.track {
+        case .hot:
+            items = viewModel.hotItems
+            loading = viewModel.isLoadingHot
+        case .recommended:
+            items = viewModel.recommendedItems
+            loading = viewModel.isLoadingRecommended
+        case .sources:
+            items = []
+            loading = false
+        }
 
         if items.isEmpty && loading {
             VStack(spacing: 12) {

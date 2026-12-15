@@ -273,6 +273,21 @@ struct DownloadsView: View {
             ?? item.assetName
     }
 
+    /// 软件源下载的合成记录：不进 GitHub 详情（无仓库可跳）。
+    private func isSourceDownload(_ item: DownloadedItem) -> Bool {
+        library.isSourceDownloadRecord(item)
+    }
+
+    /// 来源副标题：源记录标注「软件源」，tag 为空时不拼空版本。
+    private func originText(_ item: DownloadedItem) -> String {
+        let tag = item.tag.trimmingCharacters(in: .whitespaces)
+        if isSourceDownload(item) {
+            return tag.isEmpty ? "\(item.repoFullName) · 软件源"
+                               : "\(item.repoFullName) · \(tag) · 软件源"
+        }
+        return tag.isEmpty ? item.repoFullName : "\(item.repoFullName) · \(tag)"
+    }
+
     /// IPA 细节副标题：Bundle ID · v版本 · iOS 最低系统+；未解析到时 nil。
     private func ipaDetailText(_ item: DownloadedItem) -> String? {
         ipaInfoStore.info(for: item, fileURL: library.fileURL(for: item))?.detailText
@@ -306,7 +321,7 @@ struct DownloadsView: View {
                 Text(displayTitle(item))
                     .font(.subheadline.weight(.semibold))
                     .lineLimit(2)
-                Text("\(item.repoFullName) · \(item.tag) · \(Format.fileSize(item.size))")
+                Text("\(originText(item)) · \(Format.fileSize(item.size))")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 if let detail = ipaDetailText(item) {
@@ -338,7 +353,7 @@ struct DownloadsView: View {
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
                     }
-                    Text("\(item.repoFullName) · \(item.tag)")
+                    Text(originText(item))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                     if let detail = ipaDetailText(item) {
@@ -352,12 +367,14 @@ struct DownloadsView: View {
                         .foregroundStyle(.secondary)
                 }
                 Spacer()
-                Image(systemName: "chevron.right")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.tertiary)
+                if !isSourceDownload(item) {
+                    Image(systemName: "chevron.right")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.tertiary)
+                }
             }
             if item.checksumOK == false {
-                Label("SHA256 与 GitHub 记录不符，请谨慎使用", systemImage: "exclamationmark.triangle.fill")
+                Label(isSourceDownload(item) ? "SHA256 与软件源记录不符，请谨慎使用" : "SHA256 与 GitHub 记录不符，请谨慎使用", systemImage: "exclamationmark.triangle.fill")
                     .font(.caption)
                     .foregroundStyle(.red)
             } else if item.checksumOK == true {
@@ -386,15 +403,18 @@ struct DownloadsView: View {
         .padding(.vertical, 6)
         .contentShape(Rectangle())
         // 整行点击进项目版本下载详情；行内按钮与左滑删除不受影响。
-        .background(
-            NavigationLink {
-                ProjectDetailLoaderView(owner: item.owner, repo: item.repo,
-                                        fullName: item.repoFullName)
-            } label: {
-                EmptyView()
+        // 软件源下载记录没有 GitHub 仓库，行不可点（分享/删除按钮照常）。
+        .background {
+            if !isSourceDownload(item) {
+                NavigationLink {
+                    ProjectDetailLoaderView(owner: item.owner, repo: item.repo,
+                                            fullName: item.repoFullName)
+                } label: {
+                    EmptyView()
+                }
+                .opacity(0)
             }
-            .opacity(0)
-        )
+        }
         .task(id: "\(item.id)|\(item.size)") {
             ipaInfoStore.loadIfNeeded(item: item, fileURL: library.fileURL(for: item))
         }

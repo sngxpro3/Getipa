@@ -197,6 +197,20 @@ struct TrackedItem: Codable, Hashable, Identifiable {
     /// 可一键恢复；未收藏时取消监控直接移除条目。
     /// 旧持久化数据没有此字段，解码时默认 true（见下方自定义 init）。
     var isMonitoring: Bool = true
+    /// 软件源条目字段（v1.1.0 新增，全部可选，旧 tracked.json 缺失时为 nil）：
+    /// sourceKind 为 SourceKind 原始值（json/web/direct），sourceURL 为源地址，
+    /// sourceAppKey 为源内稳定键，sourceDownloadURL 为已知版本下载链接，
+    /// known/latestFingerprint 为文件指纹（无版本号时靠它判断更新）。
+    var sourceKind: String? = nil
+    var sourceURL: String? = nil
+    var sourceAppKey: String? = nil
+    var bundleIdentifier: String? = nil
+    var sourceDownloadURL: String? = nil
+    var knownFingerprint: String? = nil
+    var latestFingerprint: String? = nil
+
+    /// 是否软件源条目（与 GitHub 条目区分：不走 GitHub API、不进仓库详情）。
+    var isSourceItem: Bool { sourceURL != nil }
 
     /// Getipa 自身仓库 ID（默认监控，不可暂停/取消）。
     static let selfID = "sngxpro3/getipa"
@@ -205,7 +219,24 @@ struct TrackedItem: Codable, Hashable, Identifiable {
     /// 是否正在实际检查更新（监控中且未暂停）。
     var isActivelyMonitored: Bool { isMonitoring && !isPaused }
 
+    /// 无版本号的源条目 latestTag 占位文案（靠指纹判定，见 hasUpdate）。
+    static let sourceFileUpdatedTag = "文件已更新"
+
     var hasUpdate: Bool {
+        if isSourceItem {
+            // 指纹判定：已知与最新指纹都非空且不同 → 文件已更新。
+            if let knownFingerprint, !knownFingerprint.isEmpty,
+               let latestFingerprint, !latestFingerprint.isEmpty,
+               knownFingerprint != latestFingerprint {
+                return true
+            }
+            // 版本判定：两边都有真实版本号时按 TagCompare；
+            // 占位文案与空版本号不参与，避免无版本条目误报。
+            guard let latestTag, !latestTag.isEmpty,
+                  latestTag != Self.sourceFileUpdatedTag,
+                  !knownTag.isEmpty else { return false }
+            return TagCompare.isUpdate(latest: latestTag, known: knownTag)
+        }
         guard let latestTag else { return false }
         return TagCompare.isUpdate(latest: latestTag, known: knownTag)
     }
@@ -217,6 +248,8 @@ extension TrackedItem {
         case knownAssetName, knownDigest, latestTag, latestAssetName
         case latestAssetURL, latestAssetSize, latestDigest, latestPublishedAt
         case lastCheckedAt, isPaused, isMonitoring
+        case sourceKind, sourceURL, sourceAppKey, bundleIdentifier
+        case sourceDownloadURL, knownFingerprint, latestFingerprint
     }
 
     /// 兼容旧版 tracked.json：isPaused 缺失时默认 false，
@@ -241,6 +274,34 @@ extension TrackedItem {
         lastCheckedAt = try c.decodeIfPresent(Date.self, forKey: .lastCheckedAt)
         isPaused = try c.decodeIfPresent(Bool.self, forKey: .isPaused) ?? false
         isMonitoring = try c.decodeIfPresent(Bool.self, forKey: .isMonitoring) ?? true
+        // v1.1.0 软件源字段：旧数据缺失时全部为 nil（GitHub 条目）。
+        sourceKind = try c.decodeIfPresent(String.self, forKey: .sourceKind)
+        sourceURL = try c.decodeIfPresent(String.self, forKey: .sourceURL)
+        sourceAppKey = try c.decodeIfPresent(String.self, forKey: .sourceAppKey)
+        bundleIdentifier = try c.decodeIfPresent(String.self, forKey: .bundleIdentifier)
+        sourceDownloadURL = try c.decodeIfPresent(String.self, forKey: .sourceDownloadURL)
+        knownFingerprint = try c.decodeIfPresent(String.self, forKey: .knownFingerprint)
+        latestFingerprint = try c.decodeIfPresent(String.self, forKey: .latestFingerprint)
+    }
+}
+
+/// 软件源监控条目的稳定身份：owner 固定 "source"，
+/// repo 为 sourceURL + appKey 的 FNV-1a 64 位哈希 hex 前 16 位，
+/// 同一源同一应用永远生成同一 slug（与 TrackedItem.id 拼接规则一致）。
+enum SourceTrackedID {
+    static let owner = "source"
+
+    static func repoSlug(sourceURL: String, appKey: String) -> String {
+        var hash: UInt64 = 0xcbf29ce484222325
+        for byte in (sourceURL + "\u{1}" + appKey).utf8 {
+            hash ^= UInt64(byte)
+            hash = hash &* 0x100000001b3
+        }
+        return String(format: "%016llx", hash)
+    }
+
+    static func itemID(sourceURL: String, appKey: String) -> String {
+        "\(owner)/\(repoSlug(sourceURL: sourceURL, appKey: appKey))"
     }
 }
 

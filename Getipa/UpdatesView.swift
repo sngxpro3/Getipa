@@ -2,6 +2,8 @@ import SwiftUI
 
 struct UpdatesView: View {
     @ObservedObject private var library = LibraryStore.shared
+    /// 源条目行跳转/副标题需查源与应用，观察其变化以便刷新。
+    @ObservedObject private var sourceStore = SourceStore.shared
     /// 待确认取消监控的项目（弹窗防误触）。
     @State private var cancelCandidate: TrackedItem?
     /// 待手动确认已装版本的项目（长按弹出版本列表）。
@@ -196,11 +198,17 @@ struct UpdatesView: View {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(item.repoFullName)
                         .font(.subheadline.weight(.semibold))
-                    Text("\(item.knownTag) → \(item.latestTag ?? "")")
+                    Text("\(knownVersionText(item)) → \(latestVersionText(item))")
                         .font(.caption)
                         .foregroundStyle(.orange)
+                    if item.isSourceItem {
+                        Text(sourceSubtitle(item))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
                     if let name = item.latestAssetName {
-                        Text("\(name)\(item.latestAssetSize.map { " · \(Format.fileSize($0))" } ?? "") · \(Format.date(item.latestPublishedAt))")
+                        Text("\(name)\(item.latestAssetSize.map { " · \(Format.fileSize($0))" } ?? "")\(item.latestPublishedAt.map { " · \(Format.date($0))" } ?? "")")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                             .lineLimit(2)
@@ -210,9 +218,11 @@ struct UpdatesView: View {
                 if item.isFavorite {
                     Image(systemName: "heart.fill").foregroundStyle(.pink)
                 }
-                Image(systemName: "chevron.right")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.tertiary)
+                if canOpenDetail(item) {
+                    Image(systemName: "chevron.right")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.tertiary)
+                }
             }
             HStack(spacing: 10) {
                 Button {
@@ -231,7 +241,9 @@ struct UpdatesView: View {
                 .buttonStyle(.bordered)
             }
             if item.latestAssetURL == nil {
-                Text("该项目没有带 IPA 的 Release（仅检测到新 tag），请到 GitHub 查看。")
+                Text(item.isSourceItem
+                     ? "软件源里暂无可用下载链接，请到源里查看。"
+                     : "该项目没有带 IPA 的 Release（仅检测到新 tag），请到 GitHub 查看。")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             } else if !LCSign.isInstalled {
@@ -258,13 +270,7 @@ struct UpdatesView: View {
             VStack(alignment: .leading, spacing: 3) {
                 Text(item.repoFullName)
                     .font(.subheadline.weight(.medium))
-                Text(!item.isMonitoring
-                     ? "未监控，已知版本 \(item.knownTag)"
-                     : item.isPaused
-                     ? "已暂停监控，已知版本 \(item.knownTag)"
-                     : item.hasUpdate
-                     ? "已知 \(item.knownTag)，最新 \(item.latestTag ?? "")"
-                     : "已知版本 \(item.knownTag)\(item.latestTag.map { "，最新 \($0)" } ?? "")")
+                Text(trackedSubtitle(item))
                     .font(.caption)
                     .foregroundStyle(item.hasUpdate && item.isActivelyMonitored ? .orange : .secondary)
                 if let checked = item.lastCheckedAt {
@@ -326,15 +332,73 @@ struct UpdatesView: View {
         .contextMenu { manualVersionMenu(item) }
     }
 
-    /// 整行点击进项目版本下载详情（背景链接，行内按钮与左滑不受影响）。
+    /// 整行点击进详情（背景链接，行内按钮与左滑不受影响）：
+    /// GitHub 条目进仓库版本下载详情；源条目进源应用详情，
+    /// 源已删除/应用已不在源里时行不可点（副标题会提示源已删除）。
+    @ViewBuilder
     private func detailLink(_ item: TrackedItem) -> some View {
-        NavigationLink {
-            ProjectDetailLoaderView(owner: item.owner, repo: item.repo,
-                                    fullName: item.repoFullName)
-        } label: {
-            EmptyView()
+        if item.isSourceItem {
+            if let sourceURL = item.sourceURL, let appKey = item.sourceAppKey,
+               let source = sourceStore.source(url: sourceURL),
+               let app = sourceStore.app(sourceURL: sourceURL, key: appKey) {
+                NavigationLink {
+                    SourceAppDetailView(source: source, app: app)
+                } label: {
+                    EmptyView()
+                }
+                .opacity(0)
+            }
+        } else {
+            NavigationLink {
+                ProjectDetailLoaderView(owner: item.owner, repo: item.repo,
+                                        fullName: item.repoFullName)
+            } label: {
+                EmptyView()
+            }
+            .opacity(0)
         }
-        .opacity(0)
+    }
+
+    private func canOpenDetail(_ item: TrackedItem) -> Bool {
+        guard item.isSourceItem else { return true }
+        guard let sourceURL = item.sourceURL, let appKey = item.sourceAppKey else {
+            return false
+        }
+        return sourceStore.app(sourceURL: sourceURL, key: appKey) != nil
+    }
+
+    private func knownVersionText(_ item: TrackedItem) -> String {
+        item.knownTag.isEmpty ? "版本未知" : item.knownTag
+    }
+
+    private func latestVersionText(_ item: TrackedItem) -> String {
+        guard let latestTag = item.latestTag, !latestTag.isEmpty else { return "版本未知" }
+        return latestTag
+    }
+
+    /// 源条目副标题：源名（源已删除时提示）+ 已知/最新版本。
+    private func sourceSubtitle(_ item: TrackedItem) -> String {
+        let sourceName: String
+        if let sourceURL = item.sourceURL,
+           let source = sourceStore.source(url: sourceURL) {
+            sourceName = source.name
+        } else {
+            sourceName = "软件源已删除"
+        }
+        return "\(sourceName) · 已知 \(knownVersionText(item))，最新 \(latestVersionText(item))"
+    }
+
+    private func trackedSubtitle(_ item: TrackedItem) -> String {
+        if item.isSourceItem {
+            let base = sourceSubtitle(item)
+            if !item.isMonitoring { return "未监控 · \(base)" }
+            if item.isPaused { return "已暂停监控 · \(base)" }
+            return base
+        }
+        if !item.isMonitoring { return "未监控，已知版本 \(item.knownTag)" }
+        if item.isPaused { return "已暂停监控，已知版本 \(item.knownTag)" }
+        if item.hasUpdate { return "已知 \(item.knownTag)，最新 \(item.latestTag ?? "")" }
+        return "已知版本 \(item.knownTag)\(item.latestTag.map { "，最新 \($0)" } ?? "")"
     }
 
     /// 长按菜单：手动确认已装版本（未监控的收藏同样可用，只是不发通知）。
@@ -343,6 +407,24 @@ struct UpdatesView: View {
     private func manualVersionMenu(_ item: TrackedItem) -> some View {
         if item.isSelf {
             Text("Getipa 已知版本跟随当前 App 版本")
+        } else if item.isSourceItem {
+            // 源条目无手动确认版本（靠版本/指纹自动判定），
+            // 长按只保留恢复监控 / 取消收藏。
+            Text(sourceSubtitle(item))
+            if !item.isMonitoring {
+                Button {
+                    resumeMonitoring(item)
+                } label: {
+                    Label("恢复监控", systemImage: "bell")
+                }
+            }
+            if item.isFavorite {
+                Button(role: .destructive) {
+                    library.setFavorite(item, false)
+                } label: {
+                    Label("取消收藏", systemImage: "heart.slash")
+                }
+            }
         } else {
             if !item.isMonitoring {
                 Button {

@@ -194,17 +194,19 @@ enum MirrorSpeedTester {
 
 // MARK: - 备份导出 / 导入
 
-/// 备份文件格式（JSON，version=1）：
-/// 收藏/监控条目（TrackedItem，含 isFavorite/isPaused）、屏蔽列表
+/// 备份文件格式（JSON，version=2；导入兼容 version=1）：
+/// 收藏/监控条目（TrackedItem，含 isFavorite/isPaused 与软件源字段）、
+/// 软件源列表（SoftwareSource，v2 新增，v1 备份缺失按空处理）、屏蔽列表
 /// （id -> 仓库全名）、搜索历史（StoreItem 快照）、主要设置。
 /// 明确不导出 GitHub Token（钥匙串内容永不进备份），也不导出已下载的
 /// IPA 文件本身与下载记录（换机后重新下载即可，监控条目会带过去）。
 struct GetipaBackup: Codable {
-    static let currentVersion = 1
+    static let currentVersion = 2
     /// 导入 sanity 上限：正常使用远达不到，挡住误选的超大/无关 JSON。
     static let maxTrackedItems = 5_000
     static let maxBlockedRepos = 10_000
     static let maxSearchHistory = 100
+    static let maxSoftwareSources = 500
     static let maxFileBytes = 20_000_000
 
     var version: Int
@@ -212,6 +214,8 @@ struct GetipaBackup: Codable {
     /// 导出时的 App 版本，仅供人看，不参与导入校验。
     var appVersion: String?
     var trackedItems: [TrackedItem]
+    /// 软件源（v2 新增；解码缺失默认空，兼容 v1 备份导入）。
+    var softwareSources: [SoftwareSource] = []
     var blockedRepos: [String: String]
     var searchHistory: [StoreItem]
     var settings: Settings
@@ -229,7 +233,7 @@ struct GetipaBackup: Codable {
 extension GetipaBackup {
     private enum CodingKeys: String, CodingKey {
         case version, exportedAt, appVersion
-        case trackedItems, blockedRepos, searchHistory, settings
+        case trackedItems, softwareSources, blockedRepos, searchHistory, settings
     }
 
     /// version 必填（校验是不是 Getipa 备份），其余缺失按空处理，
@@ -241,6 +245,8 @@ extension GetipaBackup {
         appVersion = try container.decodeIfPresent(String.self, forKey: .appVersion)
         trackedItems = try container.decodeIfPresent(
             [TrackedItem].self, forKey: .trackedItems) ?? []
+        softwareSources = try container.decodeIfPresent(
+            [SoftwareSource].self, forKey: .softwareSources) ?? []
         blockedRepos = try container.decodeIfPresent(
             [String: String].self, forKey: .blockedRepos) ?? [:]
         searchHistory = try container.decodeIfPresent(
@@ -267,7 +273,7 @@ enum BackupError: LocalizedError {
         case .notABackup:
             return "无法识别这个文件：不是 Getipa 导出的备份 JSON（或文件已损坏）。"
         case .unsupportedVersion(let version):
-            return "备份格式版本为 \(version)，当前 Getipa 只支持版本 \(GetipaBackup.currentVersion)，请升级 App 后再导入。"
+            return "备份格式版本为 \(version)，当前 Getipa 只支持版本 1~\(GetipaBackup.currentVersion)，请升级 App 后再导入。"
         case .tooManyItems:
             return "备份条目数量异常，已取消导入。"
         case .invalidMirrorPrefix:
@@ -293,6 +299,7 @@ enum BackupError: LocalizedError {
 ///   走 HotBlockStore 现有公开 API（loadAll/block），商店页出现时会刷新；
 /// - 设置：走 AppSettings 公开属性赋值，didSet 自动持久化并即时生效。
 ///
+/// 软件源走 SourceStore.importSources 内存合并，即时生效；
 /// 因 LibraryStore / SearchViewModel 没有重载入口，导入的监控与历史是
 /// 直接合并写回上述文件，内存里的旧状态要重启 App 才刷新；重启前若先
 /// 下载/收藏/搜索，旧内存状态落盘会覆盖导入结果，界面文案已明确提醒
@@ -359,6 +366,7 @@ enum BackupManager {
             exportedAt: Date(),
             appVersion: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String,
             trackedItems: tracked,
+            softwareSources: SourceStore.shared.exportSources(),
             blockedRepos: HotBlockStore.loadAll(),
             searchHistory: history,
             settings: GetipaBackup.Settings(
@@ -404,10 +412,13 @@ enum BackupManager {
         } catch {
             throw BackupError.notABackup
         }
-        guard backup.version == GetipaBackup.currentVersion else {
+        // 接受 v1（无软件源字段）与 v2；更高版本拒绝，提示升级 App。
+        guard backup.version >= 1,
+              backup.version <= GetipaBackup.currentVersion else {
             throw BackupError.unsupportedVersion(backup.version)
         }
         guard backup.trackedItems.count <= GetipaBackup.maxTrackedItems,
+              backup.softwareSources.count <= GetipaBackup.maxSoftwareSources,
               backup.blockedRepos.count <= GetipaBackup.maxBlockedRepos,
               backup.searchHistory.count <= GetipaBackup.maxSearchHistory * 10 else {
             throw BackupError.tooManyItems
@@ -521,7 +532,17 @@ enum BackupManager {
             settings.downloadCompleteAlertEnabled = value
         }
 
+        // 6) 软件源：走 SourceStore 内存合并（按 id 覆盖）并落盘，即时生效，
+        //    不需要等重启（与监控/搜索历史的写文件模式不同）。
+        let validSources = backup.softwareSources.filter {
+            !$0.url.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        }
+        if !validSources.isEmpty {
+            SourceStore.shared.importSources(validSources)
+        }
+
         var summary = "已合并恢复：监控/收藏 \(importedTrackedCount) 条、"
+            + "软件源 \(validSources.count) 个（已即时生效）、"
             + "屏蔽 \(importedBlockedCount) 条、搜索历史 \(importedHistoryCount) 条，"
             + "设置已覆盖（GitHub Token 不在备份内，未受影响）。"
         if historyWasCorrupt {

@@ -19,6 +19,7 @@ final class StoreViewModel: ObservableObject {
     enum Track: String, CaseIterable, Identifiable {
         case hot = "热门精选"
         case recommended = "少年歌行pro推荐"
+        case sources = "软件源"
         var id: String { rawValue }
     }
 
@@ -169,6 +170,7 @@ final class StoreViewModel: ObservableObject {
         switch track {
         case .hot: await refreshHot(force: true)
         case .recommended: await refreshRecommended()
+        case .sources: break // 软件源页自带下拉刷新（SourceStore.refreshAllEnabled）
         }
     }
 

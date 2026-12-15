@@ -62,14 +62,14 @@ struct DownloadsView: View {
                                     .foregroundStyle(.secondary)
                             }
                             .font(.subheadline.weight(.semibold))
-                            .selectionDisabled()
+                            .selectionDisabledCompat()
                         }
                         if !downloads.progressByURL.isEmpty {
                             Section("正在下载") {
                                 ForEach(Array(downloads.progressByURL.keys.sorted()), id: \.self) { url in
                                     if let progress = downloads.progressByURL[url] {
                                         activeRow(url: url, progress: progress)
-                                            .selectionDisabled()
+                                            .selectionDisabledCompat()
                                     }
                                 }
                             }
@@ -260,5 +260,19 @@ struct DownloadsView: View {
             }
             .opacity(0)
         )
+    }
+}
+
+// MARK: - iOS 16 兼容
+
+private extension View {
+    /// selectionDisabled 是 iOS 17 API；iOS 16 上不禁用选择（统计/下载中行无 tag，不会被选中）。
+    @ViewBuilder
+    func selectionDisabledCompat() -> some View {
+        if #available(iOS 17.0, *) {
+            self.selectionDisabled()
+        } else {
+            self
+        }
     }
 }

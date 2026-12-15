@@ -21,14 +21,19 @@ final class LibraryStore: ObservableObject {
 
     /// Getipa 默认监控自己（sngxpro3/Getipa），无需用户任何操作：
     /// 启动时确保监控列表里有自身条目，已知版本以当前 Bundle 版本为准；
-    /// 自身条目不可暂停、不可取消（见 togglePause / removeTracked 的守卫）。
+    /// 自身条目不可暂停、不可取消监控（见 togglePause / cancelMonitoring 的守卫），
+    /// 启动时强制恢复为监控中，兜底旧数据或异常状态。
     private func ensureSelfTracked() {
-        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0.8"
+        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0.9"
         let currentTag = "v\(version)"
         if let index = tracked.firstIndex(where: { $0.isSelf }) {
             var changed = false
             if tracked[index].isPaused {
                 tracked[index].isPaused = false
+                changed = true
+            }
+            if !tracked[index].isMonitoring {
+                tracked[index].isMonitoring = true
                 changed = true
             }
             // App 已升级到新版时，已知版本随之前进，避免误报「有更新」。
@@ -44,7 +49,7 @@ final class LibraryStore: ObservableObject {
                 knownTag: currentTag, knownAssetName: nil, knownDigest: nil,
                 latestTag: nil, latestAssetName: nil, latestAssetURL: nil,
                 latestAssetSize: nil, latestDigest: nil, latestPublishedAt: nil,
-                lastCheckedAt: nil, isPaused: false
+                lastCheckedAt: nil, isPaused: false, isMonitoring: true
             ), at: 0)
             persistTracked()
         }
@@ -136,12 +141,7 @@ final class LibraryStore: ObservableObject {
     func toggleFavorite(item: StoreItem) {
         let key = item.id
         if let index = tracked.firstIndex(where: { $0.id == key }) {
-            tracked[index].isFavorite.toggle()
-            // 取消收藏且从未下载过、也没有待处理更新时，移除监控记录
-            if !tracked[index].isFavorite, !tracked[index].isSelf,
-               !downloads.contains(where: { $0.repoFullName.lowercased() == key }) {
-                tracked.remove(at: index)
-            }
+            applyFavorite(at: index, !tracked[index].isFavorite)
             persistTracked()
         } else {
             upsertTracked(owner: item.repo.ownerLogin, repo: item.repo.repoName,
@@ -155,6 +155,31 @@ final class LibraryStore: ObservableObject {
         }
     }
 
+    /// 收藏状态变更的统一规则（详情页 toggleFavorite 与收藏段 setFavorite 共用）：
+    /// - 重新收藏：恢复监控（此前取消监控/暂停的，一并恢复实际检查）；
+    /// - 取消收藏且未下载、非自身：条目再无保留理由，移除；
+    /// - 取消收藏但已下载：保留为监控条目（恢复监控），仅取消收藏，
+    ///   避免条目既不在更新段也不在收藏段、变成看不见的孤儿记录。
+    /// 调用方负责 persistTracked()。
+    private func applyFavorite(at index: Int, _ favorite: Bool) {
+        tracked[index].isFavorite = favorite
+        if favorite {
+            restoreMonitoring(at: index)
+        } else if !tracked[index].isSelf {
+            if downloads.contains(where: { $0.repoFullName.lowercased() == tracked[index].id }) {
+                restoreMonitoring(at: index)
+            } else {
+                tracked.remove(at: index)
+            }
+        }
+    }
+
+    /// 恢复实际监控：监控中且未暂停。调用方负责 persistTracked()。
+    private func restoreMonitoring(at index: Int) {
+        tracked[index].isMonitoring = true
+        tracked[index].isPaused = false
+    }
+
     private func upsertTracked(owner: String, repo: String, repoFullName: String,
                                avatarURL: String?, knownTag: String,
                                assetName: String?, digest: String?, favorite: Bool?) {
@@ -163,6 +188,9 @@ final class LibraryStore: ObservableObject {
             tracked[index].repoFullName = repoFullName
             if let avatarURL { tracked[index].avatarURL = avatarURL }
             if let favorite { tracked[index].isFavorite = favorite }
+            // 再次下载 / 转入 LCSign / 收藏入口命中已有条目：恢复监控
+            // （此前取消监控或暂停的，重新纳入实际检查）。
+            restoreMonitoring(at: index)
             // 已知版本只前进不后退：新下载的 tag 更新时才覆盖
             if TagCompare.isUpdate(latest: knownTag, known: tracked[index].knownTag)
                 || tracked[index].knownTag.isEmpty {
@@ -196,22 +224,22 @@ final class LibraryStore: ObservableObject {
         NotificationManager.requestAuthorizationIfNeeded()
     }
 
-    /// 收藏段取消/恢复收藏。取消且从未下载、非自身时移除监控记录，
-    /// 与详情页 toggleFavorite 的清理规则一致。
+    /// 收藏段取消/恢复收藏，规则见 applyFavorite，
+    /// 与详情页 toggleFavorite 一致。
     func setFavorite(_ item: TrackedItem, _ favorite: Bool) {
         guard let index = tracked.firstIndex(where: { $0.id == item.id }) else { return }
-        tracked[index].isFavorite = favorite
-        if !favorite, !tracked[index].isSelf,
-           !downloads.contains(where: { $0.repoFullName.lowercased() == item.id }) {
-            tracked.remove(at: index)
-        }
+        applyFavorite(at: index, favorite)
         persistTracked()
     }
 
+    /// 收藏段条目（含已取消监控、仅保留收藏的）。
     var favorites: [TrackedItem] { tracked.filter { $0.isFavorite } }
-    /// 有更新且未暂停的项目（暂停的不进「有更新」区、不计角标）。
-    var updatesAvailable: [TrackedItem] { tracked.filter { $0.hasUpdate && !$0.isPaused } }
-    var pausedCount: Int { tracked.filter { $0.isPaused }.count }
+    /// 更新段条目：监控中的项目（含已暂停的，暂停仍留在更新段）。
+    /// 已取消监控的收藏不出现在这里。
+    var monitoredItems: [TrackedItem] { tracked.filter { $0.isMonitoring } }
+    /// 有更新且实际监控中的项目（暂停/未监控的不进「有更新」区、不计角标）。
+    var updatesAvailable: [TrackedItem] { tracked.filter { $0.hasUpdate && $0.isActivelyMonitored } }
+    var pausedCount: Int { tracked.filter { $0.isMonitoring && $0.isPaused }.count }
 
     /// 用户已把新版转入 LCSign（或手动忽略）后，把已知版本推进到最新。
     func markUpdateHandled(_ item: TrackedItem) {
@@ -234,25 +262,53 @@ final class LibraryStore: ObservableObject {
         tracked[index].knownAssetName = release.ipaAssets.first?.name
         tracked[index].knownDigest = release.ipaAssets.first?.sha256Hex
         persistTracked()
-        if tracked[index].hasUpdate && !tracked[index].isPaused {
+        // 未监控（仅收藏）/已暂停的条目可手动确认版本，但不发通知。
+        if tracked[index].hasUpdate && tracked[index].isActivelyMonitored {
             NotificationManager.requestAuthorizationIfNeeded()
             NotificationManager.notifyUpdate(item: tracked[index])
         }
     }
 
-    /// 取消监控（与暂停/恢复并列）：从监控列表移除，
-    /// 已下载文件与收藏记录不受影响；永不移除 Getipa 自身条目。
-    func removeTracked(_ item: TrackedItem) {
-        guard !item.isSelf else { return }
-        tracked.removeAll { $0.id == item.id }
+    /// 取消监控（与暂停/恢复并列），收藏与监控解耦：
+    /// - 已收藏：保留条目，仅置为未监控——收藏段灰显「未监控」，
+    ///   更新段不再出现、不检查、不通知、不计角标，可一键恢复；
+    ///   同时清掉暂停标记与过期的最新版本信息，避免恢复前误显「有更新」。
+    /// - 未收藏：直接移除条目（已下载文件不受影响）。
+    /// Getipa 自身为默认监控，不可取消。
+    func cancelMonitoring(_ item: TrackedItem) {
+        guard !item.isSelf,
+              let index = tracked.firstIndex(where: { $0.id == item.id }) else { return }
+        if tracked[index].isFavorite {
+            tracked[index].isMonitoring = false
+            tracked[index].isPaused = false
+            tracked[index].latestTag = nil
+            tracked[index].latestAssetName = nil
+            tracked[index].latestAssetURL = nil
+            tracked[index].latestAssetSize = nil
+            tracked[index].latestDigest = nil
+            tracked[index].latestPublishedAt = nil
+        } else {
+            tracked.remove(at: index)
+        }
         persistTracked()
     }
 
-    /// 暂停/恢复监控切换：暂停后项目留在列表里，不再检查更新、不发通知，
-    /// 一键恢复。Getipa 自身为默认监控，不可暂停。
-    func togglePause(_ item: TrackedItem) {
+    /// 一键恢复监控（收藏段未监控条目）：恢复后由界面触发一次检查。
+    /// Getipa 自身恒为监控中，无需恢复。
+    func resumeMonitoring(_ item: TrackedItem) {
         guard !item.isSelf,
               let index = tracked.firstIndex(where: { $0.id == item.id }) else { return }
+        restoreMonitoring(at: index)
+        persistTracked()
+    }
+
+    /// 暂停/恢复监控切换：暂停后项目留在更新段里，不再检查更新、不发通知，
+    /// 一键恢复。Getipa 自身为默认监控，不可暂停；
+    /// 已取消监控（仅收藏）的条目没有暂停一说，同样不处理。
+    func togglePause(_ item: TrackedItem) {
+        guard !item.isSelf,
+              let index = tracked.firstIndex(where: { $0.id == item.id }),
+              tracked[index].isMonitoring else { return }
         tracked[index].isPaused.toggle()
         persistTracked()
     }
@@ -264,8 +320,10 @@ final class LibraryStore: ObservableObject {
     @discardableResult
     func checkForUpdates(notify: Bool = true) async -> Int {
         guard !isCheckingUpdates else { return 0 }
-        guard !tracked.isEmpty else {
-            lastCheckMessage = "暂无被监控的项目，下载或收藏后会自动监控更新。"
+        guard !monitoredItems.isEmpty else {
+            lastCheckMessage = tracked.isEmpty
+                ? "暂无被监控的项目，下载或收藏后会自动监控更新。"
+                : "暂无被监控的项目（收藏均已取消监控，可在「收藏」段恢复监控）。"
             return 0
         }
         isCheckingUpdates = true
@@ -276,12 +334,15 @@ final class LibraryStore: ObservableObject {
         var newlyFound: [TrackedItem] = []
         var rateLimited = false
 
-        for snapshot in tracked where !snapshot.isPaused {
+        // 只检查实际监控中的项目：已暂停与已取消监控（仅收藏）的跳过。
+        for snapshot in tracked where snapshot.isActivelyMonitored {
             do {
                 let release = try await api.latestRelease(
                     owner: snapshot.owner, repo: snapshot.repo,
                     includePrerelease: includePrerelease)
-                guard let index = tracked.firstIndex(where: { $0.id == snapshot.id }) else { continue }
+                // 检查期间被取消监控/暂停的，不再写入结果、不通知。
+                guard let index = tracked.firstIndex(where: { $0.id == snapshot.id }),
+                      tracked[index].isActivelyMonitored else { continue }
                 tracked[index].lastCheckedAt = Date()
                 if let release, let asset = release.ipaAssets.first {
                     let wasUpdate = tracked[index].hasUpdate
@@ -297,7 +358,9 @@ final class LibraryStore: ObservableObject {
                     }
                 } else if release == nil {
                     // 无 Release：比对 tags
-                    if let tag = try await api.latestTag(owner: snapshot.owner, repo: snapshot.repo) {
+                    if let tag = try await api.latestTag(owner: snapshot.owner, repo: snapshot.repo),
+                       let index = tracked.firstIndex(where: { $0.id == snapshot.id }),
+                       tracked[index].isActivelyMonitored {
                         let wasUpdate = tracked[index].hasUpdate
                         tracked[index].latestTag = tag
                         tracked[index].latestAssetName = nil
@@ -330,7 +393,7 @@ final class LibraryStore: ObservableObject {
             formatter.locale = Locale(identifier: "zh_CN")
             formatter.dateFormat = "HH:mm"
             let pausedNote = pausedCount > 0 ? "（\(pausedCount) 个已暂停）" : ""
-            lastCheckMessage = "上次检查 \(formatter.string(from: Date()))，共监控 \(tracked.count) 个项目\(pausedNote)，\(updatesAvailable.count) 个有更新。"
+            lastCheckMessage = "上次检查 \(formatter.string(from: Date()))，共监控 \(monitoredItems.count) 个项目\(pausedNote)，\(updatesAvailable.count) 个有更新。"
         }
         return newlyFound.count
     }
@@ -411,7 +474,7 @@ final class SelfUpdateManager: ObservableObject {
     }
 
     var currentTag: String {
-        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0.8"
+        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0.9"
         return "v\(version)"
     }
 
@@ -420,7 +483,7 @@ final class SelfUpdateManager: ObservableObject {
     func checkOnLaunch() async {
         guard !didCheckThisLaunch else { return }
         didCheckThisLaunch = true
-        if !LibraryStore.shared.tracked.isEmpty {
+        if !LibraryStore.shared.monitoredItems.isEmpty {
             await LibraryStore.shared.checkForUpdates()
         }
         guard let selfItem = LibraryStore.shared.tracked.first(where: { $0.isSelf }) else { return }

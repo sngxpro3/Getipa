@@ -5,8 +5,9 @@ struct StoreView: View {
     @ObservedObject private var settings = AppSettings.shared
     /// 推荐页分页：默认显示前 10 个，上滑到底部自动再显示 10 个。
     @State private var recommendedVisibleCount = 10
-    /// 热门精选粗分类筛选（只过滤当前批次展示，不影响换一批/冷却/屏蔽）。
-    @State private var hotCategory: HotCategory = .all
+    /// 热门精选粗分类选择在 viewModel 里（viewModel.hotCategory）：
+    /// 选类只过滤当前批展示，选中单类时点「换一批」只刷该类并凑满一页，
+    /// 10 小时冷却跨分类共享（同一套展示时间戳）。
 
     var body: some View {
         NavigationStack {
@@ -60,42 +61,51 @@ struct StoreView: View {
         }
     }
 
-    /// 当前实际渲染的条目：热门精选全量（每批条数由设置控制），
+    /// 当前实际渲染的条目：热门精选按选中分类过滤当前批（「全部」全量；
+    /// 单类换一批后整批都是该类，过滤结果即整批，凑不满时少于每页条数），
     /// 推荐页只渲染前 recommendedVisibleCount 个，避免一次性渲染全部卡片。
     private var displayedItems: [StoreItem] {
         if viewModel.track == .hot {
-            guard hotCategory != .all else { return viewModel.hotItems }
+            guard viewModel.hotCategory != .all else { return viewModel.hotItems }
             return viewModel.hotItems.filter {
-                HotCategoryClassifier.classify(item: $0) == hotCategory
+                HotCategoryClassifier.classify(item: $0) == viewModel.hotCategory
             }
         }
         return Array(viewModel.recommendedItems.prefix(recommendedVisibleCount))
     }
 
-    /// 热门分类筛选 chips：全部/工具/影音/游戏/系统/其他。
+    /// 热门分类筛选 chips：全部/工具/影音/游戏/系统/其他，下方一行分类 tips。
+    /// 换一批进行中禁用切换，保证抽出的整批与选中类一致。
     private var hotCategoryChips: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
-                ForEach(HotCategory.allCases) { category in
-                    Button {
-                        hotCategory = category
-                    } label: {
-                        Text(category.rawValue)
-                            .font(.subheadline.weight(hotCategory == category ? .bold : .regular))
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 7)
-                            .background(
-                                hotCategory == category
-                                    ? Color.indigo
-                                    : Color(.secondarySystemGroupedBackground),
-                                in: Capsule()
-                            )
-                            .foregroundStyle(hotCategory == category ? .white : .primary)
+        VStack(alignment: .leading, spacing: 6) {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach(HotCategory.allCases) { category in
+                        Button {
+                            viewModel.selectHotCategory(category)
+                        } label: {
+                            Text(category.rawValue)
+                                .font(.subheadline.weight(viewModel.hotCategory == category ? .bold : .regular))
+                                .padding(.horizontal, 14)
+                                .padding(.vertical, 7)
+                                .background(
+                                    viewModel.hotCategory == category
+                                        ? Color.indigo
+                                        : Color(.secondarySystemGroupedBackground),
+                                    in: Capsule()
+                                )
+                                .foregroundStyle(viewModel.hotCategory == category ? .white : .primary)
+                        }
+                        .buttonStyle(.plain)
                     }
-                    .buttonStyle(.plain)
                 }
+                .padding(.vertical, 2)
             }
-            .padding(.vertical, 2)
+            .disabled(viewModel.isShufflingHot)
+            .opacity(viewModel.isShufflingHot ? 0.5 : 1)
+            Text("分类由 App 自动判断，可能不准确，仅供参考")
+                .font(.caption)
+                .foregroundStyle(.secondary)
         }
     }
 
@@ -134,11 +144,13 @@ struct StoreView: View {
                         TrackBanner(
                             icon: "flame.fill",
                             title: "热门精选",
-                            message: "根据 GitHub 仓库热度及星标数量随机推荐，每批 \(settings.hotPageSize) 个（可在「设置」调整为 3~10 个），点「换一批」换一组没看过的。",
+                            message: viewModel.hotCategory == .all
+                                ? "根据 GitHub 仓库热度及星标数量随机推荐，每批 \(settings.hotPageSize) 个（可在「设置」调整为 3~10 个），点「换一批」换一组没看过的。"
+                                : "当前只看「\(viewModel.hotCategory.rawValue)」类：点「换一批」只换该类并凑满 \(settings.hotPageSize) 个，10 小时内看过的不会重复；实在凑不满会显示已有数量。",
                             colors: [.indigo, .purple]
                         )
                         if let notice = viewModel.hotNotice {
-                            Label(notice, systemImage: "checkmark.circle")
+                            Label(notice, systemImage: "info.circle")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -176,14 +188,14 @@ struct StoreView: View {
                             colors: [.orange, .pink]
                         )
                     }
-                    if viewModel.track == .hot && hotCategory != .all && displayedItems.isEmpty {
+                    if viewModel.track == .hot && viewModel.hotCategory != .all && displayedItems.isEmpty {
                         VStack(spacing: 12) {
                             EmptyStateView(
                                 icon: "line.3.horizontal.decrease.circle",
-                                title: "本批没有「\(hotCategory.rawValue)」类项目",
-                                message: "分类按项目标签与描述推断，本批 \(viewModel.hotItems.count) 个项目里没有这一类。点「换一批」换一组，或查看全部。"
+                                title: "本批没有「\(viewModel.hotCategory.rawValue)」类项目",
+                                message: "分类按项目标签与描述推断，本批 \(viewModel.hotItems.count) 个项目里没有这一类。点上方「换一批」将只查找「\(viewModel.hotCategory.rawValue)」类并凑满一页，或查看全部。"
                             )
-                            Button("查看全部") { hotCategory = .all }
+                            Button("查看全部") { viewModel.selectHotCategory(.all) }
                                 .buttonStyle(.borderedProminent)
                         }
                         .padding(.top, 24)

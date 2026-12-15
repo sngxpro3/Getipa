@@ -192,10 +192,18 @@ struct TrackedItem: Codable, Hashable, Identifiable {
     /// 暂停监控：留在列表里但不检查更新、不发通知，可一键恢复。
     /// 旧持久化数据没有此字段，解码时默认 false（见下方自定义 init）。
     var isPaused: Bool = false
+    /// 是否监控更新：与收藏解耦。取消监控后若已收藏，条目保留在收藏段
+    /// （灰显「未监控」），但不进更新段、不检查、不通知、不计角标，
+    /// 可一键恢复；未收藏时取消监控直接移除条目。
+    /// 旧持久化数据没有此字段，解码时默认 true（见下方自定义 init）。
+    var isMonitoring: Bool = true
 
     /// Getipa 自身仓库 ID（默认监控，不可暂停/取消）。
     static let selfID = "sngxpro3/getipa"
     var isSelf: Bool { id == Self.selfID }
+
+    /// 是否正在实际检查更新（监控中且未暂停）。
+    var isActivelyMonitored: Bool { isMonitoring && !isPaused }
 
     var hasUpdate: Bool {
         guard let latestTag else { return false }
@@ -208,10 +216,12 @@ extension TrackedItem {
         case owner, repo, repoFullName, avatarURL, isFavorite, knownTag
         case knownAssetName, knownDigest, latestTag, latestAssetName
         case latestAssetURL, latestAssetSize, latestDigest, latestPublishedAt
-        case lastCheckedAt, isPaused
+        case lastCheckedAt, isPaused, isMonitoring
     }
 
-    /// 兼容旧版 tracked.json：isPaused 缺失时默认 false，其余字段照常。
+    /// 兼容旧版 tracked.json：isPaused 缺失时默认 false，
+    /// isMonitoring 缺失时默认 true（旧条目都在监控中），其余字段照常。
+    /// 编码走合成实现 + 上面的 CodingKeys，新字段会一并写出。
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         owner = try c.decode(String.self, forKey: .owner)
@@ -230,6 +240,7 @@ extension TrackedItem {
         latestPublishedAt = try c.decodeIfPresent(Date.self, forKey: .latestPublishedAt)
         lastCheckedAt = try c.decodeIfPresent(Date.self, forKey: .lastCheckedAt)
         isPaused = try c.decodeIfPresent(Bool.self, forKey: .isPaused) ?? false
+        isMonitoring = try c.decodeIfPresent(Bool.self, forKey: .isMonitoring) ?? true
     }
 }
 

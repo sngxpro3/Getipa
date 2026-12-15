@@ -59,7 +59,7 @@ final class GitHubAPI {
     private func makeRequest(url: URL) -> URLRequest {
         var request = URLRequest(url: url)
         request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
-        request.setValue("Getipa/1.0.8 (iOS; +https://github.com/sngxpro3/Getipa)", forHTTPHeaderField: "User-Agent")
+        request.setValue("Getipa/1.0.9 (iOS; +https://github.com/sngxpro3/Getipa)", forHTTPHeaderField: "User-Agent")
         request.setValue("2022-11-28", forHTTPHeaderField: "X-GitHub-Api-Version")
         if let token = KeychainStore.loadToken() {
             request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
@@ -244,7 +244,7 @@ final class GitHubAPI {
     func fetchRecommendations() async throws -> [Recommendation] {
         let url = URL(string: "https://raw.githubusercontent.com/sngxpro3/Getipa/main/recommendations.json")!
         var request = URLRequest(url: url)
-        request.setValue("Getipa/1.0.8 (iOS)", forHTTPHeaderField: "User-Agent")
+        request.setValue("Getipa/1.0.9 (iOS)", forHTTPHeaderField: "User-Agent")
         request.timeoutInterval = 15
         let data: Data
         let response: URLResponse

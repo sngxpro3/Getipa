@@ -10,6 +10,9 @@ struct DownloadsView: View {
     @State private var editMode: EditMode = .inactive
     @State private var selection: Set<String> = []
     @State private var showBatchDeleteConfirm = false
+    /// IPA 内部信息（真实应用名/图标等）缓存与异步解析。
+    @StateObject private var ipaInfoStore = IPAInfoStore()
+    @State private var showCleanupConfirm = false
 
     enum DownloadSort: String, CaseIterable, Identifiable {
         case time = "按时间"
@@ -37,6 +40,39 @@ struct DownloadsView: View {
         library.downloads.filter { selection.contains($0.id) }
     }
 
+    // MARK: - 旧版本清理
+
+    /// 同一项目（owner/repo）下载了多个文件时，除每项目最新下载的一个外，
+    /// 其余都视为可清理的旧版本。
+    private var staleItems: [DownloadedItem] {
+        let grouped = Dictionary(grouping: library.downloads) {
+            "\($0.owner)/\($0.repo)".lowercased()
+        }
+        return grouped.values
+            .filter { $0.count > 1 }
+            .flatMap { group in
+                group.sorted { $0.downloadedAt > $1.downloadedAt }.dropFirst()
+            }
+    }
+
+    private var staleProjectCount: Int {
+        let grouped = Dictionary(grouping: library.downloads) {
+            "\($0.owner)/\($0.repo)".lowercased()
+        }
+        return grouped.values.filter { $0.count > 1 }.count
+    }
+
+    private var staleSize: Int64 {
+        staleItems.reduce(0) { $0 + $1.size }
+    }
+
+    /// 删除文件前先清 IPA 信息缓存，避免同路径再下载时读到旧信息。
+    private func forgetIPAInfo(_ items: [DownloadedItem]) {
+        for item in items {
+            ipaInfoStore.forget(item: item, fileURL: library.fileURL(for: item))
+        }
+    }
+
     var body: some View {
         NavigationStack {
             Group {
@@ -51,6 +87,12 @@ struct DownloadsView: View {
                     }
                 } else {
                     List(selection: $selection) {
+                        if editMode != .active, !staleItems.isEmpty {
+                            Section {
+                                cleanupBanner
+                                    .selectionDisabledCompat()
+                            }
+                        }
                         Section {
                             HStack(spacing: 16) {
                                 Label("\(library.downloads.count) 个文件",
@@ -137,6 +179,7 @@ struct DownloadsView: View {
                 titleVisibility: .visible
             ) {
                 Button("删除", role: .destructive) {
+                    forgetIPAInfo(selectedItems)
                     library.deleteDownloads(selectedItems)
                     selection = []
                     editMode = .inactive
@@ -144,6 +187,21 @@ struct DownloadsView: View {
                 Button("取消", role: .cancel) {}
             } message: {
                 Text("将删除所选本地 IPA 文件（占用 \(Format.fileSize(selectedItems.reduce(0) { $0 + $1.size }))），更新监控记录保留。此操作不可恢复。")
+            }
+            .confirmationDialog(
+                "清理 \(staleItems.count) 个旧版本？",
+                isPresented: $showCleanupConfirm,
+                titleVisibility: .visible
+            ) {
+                Button("清理旧版", role: .destructive) {
+                    let stale = staleItems
+                    forgetIPAInfo(stale)
+                    library.deleteDownloads(stale)
+                    selection.subtract(stale.map { $0.id })
+                }
+                Button("取消", role: .cancel) {}
+            } message: {
+                Text("每个项目只保留最新下载的一个版本，其余 \(staleItems.count) 个旧版本文件将被删除，可释放 \(Format.fileSize(staleSize))，更新监控记录保留。此操作不可恢复。")
             }
             .toolbarBackground(.regularMaterial, for: .tabBar)
             .toolbarBackground(.visible, for: .tabBar)
@@ -155,7 +213,10 @@ struct DownloadsView: View {
                 set: { if !$0 { pendingDelete = nil } }
             ), titleVisibility: .visible) {
                 Button("删除", role: .destructive) {
-                    if let pendingDelete { library.deleteDownload(pendingDelete) }
+                    if let pendingDelete {
+                        forgetIPAInfo([pendingDelete])
+                        library.deleteDownload(pendingDelete)
+                    }
                     pendingDelete = nil
                 }
                 Button("取消", role: .cancel) { pendingDelete = nil }
@@ -163,6 +224,58 @@ struct DownloadsView: View {
                 Text(pendingDelete?.assetName ?? "")
             }
         }
+    }
+
+    /// 顶部旧版本清理提示条：同项目多版本时出现，一键清理（二次确认）。
+    private var cleanupBanner: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "sparkles")
+                .font(.title3)
+                .foregroundStyle(.orange)
+            VStack(alignment: .leading, spacing: 3) {
+                Text("有 \(staleItems.count) 个旧版本可清理")
+                    .font(.subheadline.weight(.semibold))
+                Text("\(staleProjectCount) 个项目下载了多个版本，保留每项目最新下载的一个，清理旧版可释放 \(Format.fileSize(staleSize))。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 0)
+            Button("清理旧版") {
+                showCleanupConfirm = true
+            }
+            .font(.subheadline.weight(.semibold))
+            .buttonStyle(.borderedProminent)
+        }
+        .padding(.vertical, 4)
+    }
+
+    // MARK: - IPA 内部信息展示
+
+    /// 行图标：解析到真实图标时显示图标，否则回退原有仓库头像/默认图标
+    /// （图标只在 Assets.car 内或解析失败时即走回退）。
+    @ViewBuilder
+    private func ipaIcon(_ item: DownloadedItem, size: CGFloat) -> some View {
+        if let image = ipaInfoStore.icon(for: item, fileURL: library.fileURL(for: item)) {
+            Image(uiImage: image)
+                .resizable()
+                .scaledToFill()
+                .frame(width: size, height: size)
+                .clipShape(RoundedRectangle(cornerRadius: size * 0.24, style: .continuous))
+        } else {
+            RepoAvatar(urlString: item.avatarURL, fallbackKey: item.repoFullName, size: size)
+        }
+    }
+
+    /// 行标题：解析到真实应用名时显示应用名，否则回退资产文件名。
+    private func displayTitle(_ item: DownloadedItem) -> String {
+        ipaInfoStore.info(for: item, fileURL: library.fileURL(for: item))?.displayName
+            ?? item.assetName
+    }
+
+    /// IPA 细节副标题：Bundle ID · v版本 · iOS 最低系统+；未解析到时 nil。
+    private func ipaDetailText(_ item: DownloadedItem) -> String? {
+        ipaInfoStore.info(for: item, fileURL: library.fileURL(for: item))?.detailText
     }
 
     private func activeRow(url: String, progress: DownloadManager.Progress) -> some View {
@@ -188,30 +301,52 @@ struct DownloadsView: View {
     /// 编辑模式简化行：只展示信息供多选，不带按钮/跳转，避免与选择手势冲突。
     private func editRow(_ item: DownloadedItem) -> some View {
         HStack(spacing: 12) {
-            RepoAvatar(urlString: item.avatarURL, fallbackKey: item.repoFullName, size: 40)
+            ipaIcon(item, size: 40)
             VStack(alignment: .leading, spacing: 3) {
-                Text(item.assetName)
+                Text(displayTitle(item))
                     .font(.subheadline.weight(.semibold))
                     .lineLimit(2)
                 Text("\(item.repoFullName) · \(item.tag) · \(Format.fileSize(item.size))")
                     .font(.caption)
                     .foregroundStyle(.secondary)
+                if let detail = ipaDetailText(item) {
+                    Text(detail)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
             }
         }
         .padding(.vertical, 4)
+        .task(id: "\(item.id)|\(item.size)") {
+            ipaInfoStore.loadIfNeeded(item: item, fileURL: library.fileURL(for: item))
+        }
     }
 
     private func row(_ item: DownloadedItem) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 12) {
-                RepoAvatar(urlString: item.avatarURL, fallbackKey: item.repoFullName, size: 46)
+                ipaIcon(item, size: 46)
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(item.assetName)
+                    Text(displayTitle(item))
                         .font(.subheadline.weight(.semibold))
                         .lineLimit(2)
+                    // 标题已是真实应用名时，资产文件名仍保留一行便于辨认文件。
+                    if displayTitle(item) != item.assetName {
+                        Text(item.assetName)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
                     Text("\(item.repoFullName) · \(item.tag)")
                         .font(.caption)
                         .foregroundStyle(.secondary)
+                    if let detail = ipaDetailText(item) {
+                        Text(detail)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
                     Text("\(Format.fileSize(item.size)) · \(Format.date(item.downloadedAt)) 下载")
                         .font(.caption)
                         .foregroundStyle(.secondary)
@@ -260,6 +395,9 @@ struct DownloadsView: View {
             }
             .opacity(0)
         )
+        .task(id: "\(item.id)|\(item.size)") {
+            ipaInfoStore.loadIfNeeded(item: item, fileURL: library.fileURL(for: item))
+        }
     }
 }
 

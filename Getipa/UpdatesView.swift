@@ -33,12 +33,14 @@ struct UpdatesView: View {
                 Group {
                 if segment == .favorites {
                     favoritesContent
-                } else if library.tracked.isEmpty {
+                } else if library.monitoredItems.isEmpty {
                     ScrollView {
                         EmptyStateView(
                             icon: "bell.badge",
                             title: "暂无监控项目",
-                            message: "下载到本地、收藏，或一键转入 LCSign 的项目会自动加入监控；有新版本时这里会列出并推送本地通知。"
+                            message: library.favorites.isEmpty
+                                ? "下载到本地、收藏，或一键转入 LCSign 的项目会自动加入监控；有新版本时这里会列出并推送本地通知。"
+                                : "收藏的项目均已取消监控，不再检查更新；可在「收藏」段一键恢复监控。"
                         )
                         .padding(.top, 60)
                     }
@@ -59,8 +61,8 @@ struct UpdatesView: View {
                                 }
                             }
                         }
-                        Section("全部监控（\(library.tracked.count)）") {
-                            ForEach(library.tracked) { item in
+                        Section("全部监控（\(library.monitoredItems.count)）") {
+                            ForEach(library.monitoredItems) { item in
                                 trackedRow(item)
                                     .swipeActions(edge: .trailing) {
                                         // 暂停/恢复与取消监控并列；
@@ -104,13 +106,15 @@ struct UpdatesView: View {
             ) {
                 Button("取消监控", role: .destructive) {
                     if let item = cancelCandidate {
-                        library.removeTracked(item)
+                        library.cancelMonitoring(item)
                     }
                     cancelCandidate = nil
                 }
                 Button("保留监控", role: .cancel) { cancelCandidate = nil }
             } message: {
-                Text("取消后该项目从监控列表移除，不再检查更新；已下载文件和收藏不受影响。只想暂时不提醒可用「暂停监控」。")
+                Text(cancelCandidate?.isFavorite == true
+                     ? "取消后不再检查更新、不再提醒，并从「更新」列表移除；收藏会保留，可在「收藏」段一键恢复监控。已下载文件不受影响。只想暂时不提醒可用「暂停监控」。"
+                     : "取消后该项目从监控列表移除，不再检查更新、不再提醒；已下载文件不受影响。只想暂时不提醒可用「暂停监控」。")
             }
             .sheet(item: $versionCandidate) { item in
                 ManualVersionPickerView(item: item)
@@ -158,7 +162,14 @@ struct UpdatesView: View {
                                 } label: {
                                     Label("取消收藏", systemImage: "heart.slash")
                                 }
-                                if !item.isSelf {
+                                if !item.isSelf && !item.isMonitoring {
+                                    Button {
+                                        resumeMonitoring(item)
+                                    } label: {
+                                        Label("恢复监控", systemImage: "bell")
+                                    }
+                                    .tint(.green)
+                                } else if !item.isSelf {
                                     Button {
                                         library.togglePause(item)
                                         if item.isPaused {
@@ -235,19 +246,27 @@ struct UpdatesView: View {
         .contextMenu { manualVersionMenu(item) }
     }
 
+    /// 一键恢复监控并立即检查一次（收藏段未监控条目）。
+    private func resumeMonitoring(_ item: TrackedItem) {
+        library.resumeMonitoring(item)
+        Task { await library.checkForUpdates() }
+    }
+
     private func trackedRow(_ item: TrackedItem) -> some View {
         HStack(spacing: 12) {
             RepoAvatar(urlString: item.avatarURL, fallbackKey: item.repoFullName, size: 40)
             VStack(alignment: .leading, spacing: 3) {
                 Text(item.repoFullName)
                     .font(.subheadline.weight(.medium))
-                Text(item.isPaused
+                Text(!item.isMonitoring
+                     ? "未监控，已知版本 \(item.knownTag)"
+                     : item.isPaused
                      ? "已暂停监控，已知版本 \(item.knownTag)"
                      : item.hasUpdate
                      ? "已知 \(item.knownTag)，最新 \(item.latestTag ?? "")"
                      : "已知版本 \(item.knownTag)\(item.latestTag.map { "，最新 \($0)" } ?? "")")
                     .font(.caption)
-                    .foregroundStyle(item.hasUpdate && !item.isPaused ? .orange : .secondary)
+                    .foregroundStyle(item.hasUpdate && item.isActivelyMonitored ? .orange : .secondary)
                 if let checked = item.lastCheckedAt {
                     Text("上次检查 \(Format.date(checked))")
                         .font(.caption2)
@@ -260,12 +279,25 @@ struct UpdatesView: View {
             }
             if item.isSelf {
                 Badge(text: "默认监控", color: .indigo)
+            } else if !item.isMonitoring {
+                Badge(text: "未监控", color: .gray)
             } else if item.isPaused {
                 Badge(text: "已暂停", color: .gray)
             } else if item.hasUpdate {
                 Badge(text: "有更新", color: .orange)
             }
-            if !item.isSelf {
+            if !item.isSelf && !item.isMonitoring {
+                // 仅收藏未监控：一键恢复监控（行内按钮，左划/长按也有入口）。
+                Button {
+                    resumeMonitoring(item)
+                } label: {
+                    Label("恢复监控", systemImage: "bell")
+                        .font(.caption.weight(.semibold))
+                }
+                .buttonStyle(.bordered)
+                .tint(.green)
+                .accessibilityLabel("恢复监控")
+            } else if !item.isSelf {
                 Button {
                     library.togglePause(item)
                     if item.isPaused {
@@ -288,7 +320,7 @@ struct UpdatesView: View {
             }
         }
         .padding(.vertical, 4)
-        .opacity(item.isPaused ? 0.55 : 1)
+        .opacity(item.isPaused || !item.isMonitoring ? 0.55 : 1)
         .contentShape(Rectangle())
         .background(detailLink(item))
         .contextMenu { manualVersionMenu(item) }
@@ -305,12 +337,20 @@ struct UpdatesView: View {
         .opacity(0)
     }
 
-    /// 长按菜单：手动确认已装版本。Getipa 自身版本跟随 App，禁用手动改。
+    /// 长按菜单：手动确认已装版本（未监控的收藏同样可用，只是不发通知）。
+    /// Getipa 自身版本跟随 App，禁用手动改。
     @ViewBuilder
     private func manualVersionMenu(_ item: TrackedItem) -> some View {
         if item.isSelf {
             Text("Getipa 已知版本跟随当前 App 版本")
         } else {
+            if !item.isMonitoring {
+                Button {
+                    resumeMonitoring(item)
+                } label: {
+                    Label("恢复监控", systemImage: "bell")
+                }
+            }
             Button {
                 versionCandidate = item
             } label: {

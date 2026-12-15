@@ -5,6 +5,37 @@ struct DownloadsView: View {
     @ObservedObject private var downloads = DownloadManager.shared
     @State private var shareItem: ShareItem?
     @State private var pendingDelete: DownloadedItem?
+    /// 排序方式（持久化）：时间 / 大小 / 名称。
+    @AppStorage("downloadSort") private var sortRaw = DownloadSort.time.rawValue
+    @State private var editMode: EditMode = .inactive
+    @State private var selection: Set<String> = []
+    @State private var showBatchDeleteConfirm = false
+
+    enum DownloadSort: String, CaseIterable, Identifiable {
+        case time = "按时间"
+        case size = "按大小"
+        case name = "按名称"
+        var id: String { rawValue }
+    }
+
+    private var sort: DownloadSort { DownloadSort(rawValue: sortRaw) ?? .time }
+
+    private var sortedDownloads: [DownloadedItem] {
+        switch sort {
+        case .time:
+            return library.downloads.sorted { $0.downloadedAt > $1.downloadedAt }
+        case .size:
+            return library.downloads.sorted { $0.size > $1.size }
+        case .name:
+            return library.downloads.sorted {
+                $0.assetName.localizedStandardCompare($1.assetName) == .orderedAscending
+            }
+        }
+    }
+
+    private var selectedItems: [DownloadedItem] {
+        library.downloads.filter { selection.contains($0.id) }
+    }
 
     var body: some View {
         NavigationStack {
@@ -19,26 +50,44 @@ struct DownloadsView: View {
                         .padding(.top, 60)
                     }
                 } else {
-                    List {
+                    List(selection: $selection) {
+                        Section {
+                            HStack(spacing: 16) {
+                                Label("\(library.downloads.count) 个文件",
+                                      systemImage: "doc.on.doc")
+                                Label("占用 \(Format.fileSize(library.totalDownloadSize))",
+                                      systemImage: "internaldrive")
+                                Spacer()
+                                Text(sort.rawValue)
+                                    .foregroundStyle(.secondary)
+                            }
+                            .font(.subheadline.weight(.semibold))
+                            .selectionDisabled()
+                        }
                         if !downloads.progressByURL.isEmpty {
                             Section("正在下载") {
                                 ForEach(Array(downloads.progressByURL.keys.sorted()), id: \.self) { url in
                                     if let progress = downloads.progressByURL[url] {
                                         activeRow(url: url, progress: progress)
+                                            .selectionDisabled()
                                     }
                                 }
                             }
                         }
                         Section {
-                            ForEach(library.downloads) { item in
-                                row(item)
-                                    .swipeActions(edge: .trailing) {
-                                        Button(role: .destructive) {
-                                            pendingDelete = item
-                                        } label: {
-                                            Label("删除", systemImage: "trash")
+                            ForEach(sortedDownloads) { item in
+                                if editMode == .active {
+                                    editRow(item).tag(item.id)
+                                } else {
+                                    row(item)
+                                        .swipeActions(edge: .trailing) {
+                                            Button(role: .destructive) {
+                                                pendingDelete = item
+                                            } label: {
+                                                Label("删除", systemImage: "trash")
+                                            }
                                         }
-                                    }
+                                }
                             }
                         } header: {
                             Text("共 \(library.downloads.count) 个文件，占用 \(Format.fileSize(library.totalDownloadSize))")
@@ -48,6 +97,54 @@ struct DownloadsView: View {
             }
             .background(Color(.systemGroupedBackground))
             .navigationTitle("已下载")
+            .environment(\.editMode, $editMode)
+            .toolbar {
+                ToolbarItemGroup(placement: .topBarTrailing) {
+                    if editMode == .active {
+                        Button("删除所选（\(selection.count)）", role: .destructive) {
+                            showBatchDeleteConfirm = true
+                        }
+                        .disabled(selection.isEmpty)
+                        Button("完成") {
+                            editMode = .inactive
+                            selection = []
+                        }
+                    } else {
+                        Menu {
+                            ForEach(DownloadSort.allCases) { option in
+                                Button {
+                                    sortRaw = option.rawValue
+                                } label: {
+                                    if option == sort {
+                                        Label(option.rawValue, systemImage: "checkmark")
+                                    } else {
+                                        Text(option.rawValue)
+                                    }
+                                }
+                            }
+                        } label: {
+                            Image(systemName: "arrow.up.arrow.down")
+                        }
+                        .accessibilityLabel("排序")
+                        Button("编辑") { editMode = .active }
+                            .disabled(library.downloads.isEmpty)
+                    }
+                }
+            }
+            .confirmationDialog(
+                "删除所选 \(selection.count) 个文件？",
+                isPresented: $showBatchDeleteConfirm,
+                titleVisibility: .visible
+            ) {
+                Button("删除", role: .destructive) {
+                    library.deleteDownloads(selectedItems)
+                    selection = []
+                    editMode = .inactive
+                }
+                Button("取消", role: .cancel) {}
+            } message: {
+                Text("将删除所选本地 IPA 文件（占用 \(Format.fileSize(selectedItems.reduce(0) { $0 + $1.size }))），更新监控记录保留。此操作不可恢复。")
+            }
             .toolbarBackground(.regularMaterial, for: .tabBar)
             .toolbarBackground(.visible, for: .tabBar)
             .sheet(item: $shareItem) { share in
@@ -64,14 +161,6 @@ struct DownloadsView: View {
                 Button("取消", role: .cancel) { pendingDelete = nil }
             } message: {
                 Text(pendingDelete?.assetName ?? "")
-            }
-            .alert("下载完成", isPresented: Binding(
-                get: { downloads.lastCompletedMessage != nil },
-                set: { if !$0 { downloads.lastCompletedMessage = nil } }
-            )) {
-                Button("知道了", role: .cancel) { downloads.lastCompletedMessage = nil }
-            } message: {
-                Text(downloads.lastCompletedMessage ?? "")
             }
         }
     }
@@ -92,6 +181,22 @@ struct DownloadsView: View {
             Text("下载中 \(Int(progress.fraction * 100))%（\(Format.fileSize(progress.receivedBytes)) / \(Format.fileSize(progress.totalBytes))）\(progress.speedBytesPerSecond > 0 ? " · \(Format.speed(progress.speedBytesPerSecond))" : "")")
                 .font(.caption)
                 .foregroundStyle(.secondary)
+        }
+        .padding(.vertical, 4)
+    }
+
+    /// 编辑模式简化行：只展示信息供多选，不带按钮/跳转，避免与选择手势冲突。
+    private func editRow(_ item: DownloadedItem) -> some View {
+        HStack(spacing: 12) {
+            RepoAvatar(urlString: item.avatarURL, fallbackKey: item.repoFullName, size: 40)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(item.assetName)
+                    .font(.subheadline.weight(.semibold))
+                    .lineLimit(2)
+                Text("\(item.repoFullName) · \(item.tag) · \(Format.fileSize(item.size))")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
         }
         .padding(.vertical, 4)
     }

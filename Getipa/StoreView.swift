@@ -5,6 +5,8 @@ struct StoreView: View {
     @ObservedObject private var settings = AppSettings.shared
     /// 推荐页分页：默认显示前 10 个，上滑到底部自动再显示 10 个。
     @State private var recommendedVisibleCount = 10
+    /// 热门精选粗分类筛选（只过滤当前批次展示，不影响换一批/冷却/屏蔽）。
+    @State private var hotCategory: HotCategory = .all
 
     var body: some View {
         NavigationStack {
@@ -45,6 +47,12 @@ struct StoreView: View {
                 get: { viewModel.errorMessage != nil },
                 set: { if !$0 { viewModel.errorMessage = nil } }
             )) {
+                if (viewModel.errorMessage ?? "").contains("额度") {
+                    Button("去设置填 Token") {
+                        viewModel.errorMessage = nil
+                        settings.selectedTab = 4
+                    }
+                }
                 Button("知道了", role: .cancel) { viewModel.errorMessage = nil }
             } message: {
                 Text(viewModel.errorMessage ?? "")
@@ -55,9 +63,40 @@ struct StoreView: View {
     /// 当前实际渲染的条目：热门精选全量（每批条数由设置控制），
     /// 推荐页只渲染前 recommendedVisibleCount 个，避免一次性渲染全部卡片。
     private var displayedItems: [StoreItem] {
-        viewModel.track == .hot
-            ? viewModel.hotItems
-            : Array(viewModel.recommendedItems.prefix(recommendedVisibleCount))
+        if viewModel.track == .hot {
+            guard hotCategory != .all else { return viewModel.hotItems }
+            return viewModel.hotItems.filter {
+                HotCategoryClassifier.classify(item: $0) == hotCategory
+            }
+        }
+        return Array(viewModel.recommendedItems.prefix(recommendedVisibleCount))
+    }
+
+    /// 热门分类筛选 chips：全部/工具/影音/游戏/系统/其他。
+    private var hotCategoryChips: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ForEach(HotCategory.allCases) { category in
+                    Button {
+                        hotCategory = category
+                    } label: {
+                        Text(category.rawValue)
+                            .font(.subheadline.weight(hotCategory == category ? .bold : .regular))
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 7)
+                            .background(
+                                hotCategory == category
+                                    ? Color.indigo
+                                    : Color(.secondarySystemGroupedBackground),
+                                in: Capsule()
+                            )
+                            .foregroundStyle(hotCategory == category ? .white : .primary)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.vertical, 2)
+        }
     }
 
     @ViewBuilder
@@ -128,6 +167,7 @@ struct StoreView: View {
                             .buttonStyle(.bordered)
                             .disabled(viewModel.isShufflingHot || viewModel.isLoadingHot)
                         }
+                        hotCategoryChips
                     } else {
                         TrackBanner(
                             icon: "seal.fill",
@@ -135,6 +175,18 @@ struct StoreView: View {
                             message: "本页面是公众号少年歌行pro 甄选推荐的项目，每条都附推荐语，放心食用。",
                             colors: [.orange, .pink]
                         )
+                    }
+                    if viewModel.track == .hot && hotCategory != .all && displayedItems.isEmpty {
+                        VStack(spacing: 12) {
+                            EmptyStateView(
+                                icon: "line.3.horizontal.decrease.circle",
+                                title: "本批没有「\(hotCategory.rawValue)」类项目",
+                                message: "分类按项目标签与描述推断，本批 \(viewModel.hotItems.count) 个项目里没有这一类。点「换一批」换一组，或查看全部。"
+                            )
+                            Button("查看全部") { hotCategory = .all }
+                                .buttonStyle(.borderedProminent)
+                        }
+                        .padding(.top, 24)
                     }
                     ForEach(displayedItems) { item in
                         NavigationLink {

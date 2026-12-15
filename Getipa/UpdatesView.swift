@@ -6,11 +6,34 @@ struct UpdatesView: View {
     @State private var cancelCandidate: TrackedItem?
     /// 待手动确认已装版本的项目（长按弹出版本列表）。
     @State private var versionCandidate: TrackedItem?
+    /// 顶部分段：更新 / 收藏（不新增 tab）。
+    @State private var segment: Segment = .updates
+
+    enum Segment: String, CaseIterable, Identifiable {
+        case updates = "更新"
+        case favorites = "收藏"
+        var id: String { rawValue }
+    }
 
     var body: some View {
         NavigationStack {
-            Group {
-                if library.tracked.isEmpty {
+            VStack(spacing: 0) {
+                Picker("分段", selection: $segment) {
+                    ForEach(Segment.allCases) { option in
+                        Text(option == .favorites && !library.favorites.isEmpty
+                             ? "收藏（\(library.favorites.count)）"
+                             : option.rawValue)
+                            .tag(option)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .padding(.horizontal)
+                .padding(.vertical, 10)
+
+                Group {
+                if segment == .favorites {
+                    favoritesContent
+                } else if library.tracked.isEmpty {
                     ScrollView {
                         EmptyStateView(
                             icon: "bell.badge",
@@ -65,9 +88,10 @@ struct UpdatesView: View {
                     }
                     .refreshable { await library.checkForUpdates() }
                 }
+                }
             }
             .background(Color(.systemGroupedBackground))
-            .navigationTitle("更新")
+            .navigationTitle(segment == .favorites ? "收藏" : "更新")
             .toolbarBackground(.regularMaterial, for: .tabBar)
             .toolbarBackground(.visible, for: .tabBar)
             .confirmationDialog(
@@ -106,6 +130,51 @@ struct UpdatesView: View {
                     .accessibilityLabel("立即检查更新")
                 }
             }
+        }
+    }
+
+    /// 收藏段：isFavorite 项目列表，行与更新段一致（点击跳详情、长按确认版本），
+    /// 额外提供取消收藏（行内按钮 + 左划）。
+    @ViewBuilder
+    private var favoritesContent: some View {
+        if library.favorites.isEmpty {
+            ScrollView {
+                EmptyStateView(
+                    icon: "heart",
+                    title: "还没有收藏",
+                    message: "在项目详情页点收藏（爱心）后，项目会出现在这里并自动监控更新。"
+                )
+                .padding(.top, 60)
+            }
+            .refreshable { await library.checkForUpdates() }
+        } else {
+            List {
+                Section("我的收藏（\(library.favorites.count)）") {
+                    ForEach(library.favorites) { item in
+                        trackedRow(item)
+                            .swipeActions(edge: .trailing) {
+                                Button(role: .destructive) {
+                                    library.setFavorite(item, false)
+                                } label: {
+                                    Label("取消收藏", systemImage: "heart.slash")
+                                }
+                                if !item.isSelf {
+                                    Button {
+                                        library.togglePause(item)
+                                        if item.isPaused {
+                                            Task { await library.checkForUpdates() }
+                                        }
+                                    } label: {
+                                        Label(item.isPaused ? "恢复监控" : "暂停监控",
+                                              systemImage: item.isPaused ? "bell" : "bell.slash")
+                                    }
+                                    .tint(item.isPaused ? .green : .orange)
+                                }
+                            }
+                    }
+                }
+            }
+            .refreshable { await library.checkForUpdates() }
         }
     }
 
@@ -246,6 +315,13 @@ struct UpdatesView: View {
                 versionCandidate = item
             } label: {
                 Label("手动确认已装版本", systemImage: "checkmark.seal")
+            }
+            if item.isFavorite {
+                Button(role: .destructive) {
+                    library.setFavorite(item, false)
+                } label: {
+                    Label("取消收藏", systemImage: "heart.slash")
+                }
             }
         }
     }

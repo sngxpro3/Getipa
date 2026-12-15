@@ -169,6 +169,12 @@ struct StoreCard: View {
                 }
                 if let category = item.recommendationCategory {
                     Badge(text: category, color: .pink)
+                } else {
+                    // 热门/搜索卡片显示推断粗分类（其他不显示，避免误导）。
+                    let inferred = HotCategoryClassifier.classify(item: item)
+                    if inferred != .other {
+                        Badge(text: inferred.rawValue, color: .blue)
+                    }
                 }
                 Spacer()
                 Text(Format.date(item.release.publishedAt))

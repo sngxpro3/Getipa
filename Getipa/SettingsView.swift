@@ -10,8 +10,8 @@ struct SettingsView: View {
     @State private var message: String?
 
     static var versionText: String {
-        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0.7"
-        let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "8"
+        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0.8"
+        let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "9"
         return "v\(version) (\(build))"
     }
 
@@ -120,6 +120,18 @@ struct SettingsView: View {
                     if let last = library.lastCheckMessage {
                         Text(last).font(.caption).foregroundStyle(.secondary)
                     }
+                }
+
+                Section("提醒") {
+                    Toggle("下载完成提醒", isOn: $settings.downloadCompleteAlertEnabled)
+                        .onChange(of: settings.downloadCompleteAlertEnabled) { enabled in
+                            if enabled {
+                                NotificationManager.requestAuthorizationIfNeeded()
+                            }
+                        }
+                    Text("开启后，下载完成时发本地通知，App 在前台时弹窗提醒；关闭后下载完成不打扰，可在「已下载」查看。通知权限未授权时只保留前台弹窗，不会反复请求权限。")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                 }
 
                 Section("存储") {

@@ -22,6 +22,13 @@ final class AppSettings: ObservableObject {
             UserDefaults.standard.set(hotPageSize, forKey: "hotPageSize")
         }
     }
+    /// 下载完成提醒（本地通知 + 前台弹窗），默认开，用户可在设置关闭。
+    @Published var downloadCompleteAlertEnabled: Bool {
+        didSet { UserDefaults.standard.set(downloadCompleteAlertEnabled,
+                                           forKey: "downloadCompleteAlertEnabled") }
+    }
+    /// 当前 tab（0 商店 1 搜索 2 已下载 3 更新 4 设置），供限额提示等直达设置页。
+    @Published var selectedTab = 0
     /// 仅用于界面显示「已设置/未设置」，不回显完整 Token。
     @Published private(set) var hasToken: Bool
 
@@ -31,6 +38,9 @@ final class AppSettings: ObservableObject {
         mirrorPrefix = UserDefaults.standard.string(forKey: "mirrorPrefix") ?? ""
         let savedPageSize = UserDefaults.standard.integer(forKey: "hotPageSize")
         hotPageSize = savedPageSize == 0 ? 3 : min(10, max(3, savedPageSize))
+        // 默认开：未保存过时 object(forKey:) 为 nil，按 true 处理。
+        downloadCompleteAlertEnabled =
+            UserDefaults.standard.object(forKey: "downloadCompleteAlertEnabled") as? Bool ?? true
         hasToken = KeychainStore.loadToken() != nil
     }
 

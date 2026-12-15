@@ -23,7 +23,7 @@ final class LibraryStore: ObservableObject {
     /// 启动时确保监控列表里有自身条目，已知版本以当前 Bundle 版本为准；
     /// 自身条目不可暂停、不可取消（见 togglePause / removeTracked 的守卫）。
     private func ensureSelfTracked() {
-        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0.7"
+        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0.8"
         let currentTag = "v\(version)"
         if let index = tracked.firstIndex(where: { $0.isSelf }) {
             var changed = false
@@ -96,6 +96,17 @@ final class LibraryStore: ObservableObject {
         let fileURL = Self.downloadsDirectory.appendingPathComponent(item.fileName)
         try? FileManager.default.removeItem(at: fileURL)
         downloads.removeAll { $0.id == item.id }
+        persistDownloads()
+    }
+
+    /// 批量删除（已下载页编辑模式多选）。
+    func deleteDownloads(_ items: [DownloadedItem]) {
+        let ids = Set(items.map { $0.id })
+        for item in downloads where ids.contains(item.id) {
+            try? FileManager.default.removeItem(
+                at: Self.downloadsDirectory.appendingPathComponent(item.fileName))
+        }
+        downloads.removeAll { ids.contains($0.id) }
         persistDownloads()
     }
 
@@ -183,6 +194,18 @@ final class LibraryStore: ObservableObject {
                       digest: release.ipaAssets.first?.sha256Hex,
                       favorite: nil)
         NotificationManager.requestAuthorizationIfNeeded()
+    }
+
+    /// 收藏段取消/恢复收藏。取消且从未下载、非自身时移除监控记录，
+    /// 与详情页 toggleFavorite 的清理规则一致。
+    func setFavorite(_ item: TrackedItem, _ favorite: Bool) {
+        guard let index = tracked.firstIndex(where: { $0.id == item.id }) else { return }
+        tracked[index].isFavorite = favorite
+        if !favorite, !tracked[index].isSelf,
+           !downloads.contains(where: { $0.repoFullName.lowercased() == item.id }) {
+            tracked.remove(at: index)
+        }
+        persistTracked()
     }
 
     var favorites: [TrackedItem] { tracked.filter { $0.isFavorite } }
@@ -318,10 +341,31 @@ final class LibraryStore: ObservableObject {
 enum NotificationManager {
     private static var didRequest = false
 
+    /// 只在权限未决定时请求一次；已拒绝/已授权都不再打扰，静默降级。
     static func requestAuthorizationIfNeeded() {
         guard !didRequest else { return }
         didRequest = true
-        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge]) { _, _ in }
+        UNUserNotificationCenter.current().getNotificationSettings { settings in
+            guard settings.authorizationStatus == .notDetermined else { return }
+            UNUserNotificationCenter.current()
+                .requestAuthorization(options: [.alert, .sound, .badge]) { _, _ in }
+        }
+    }
+
+    /// 下载完成本地通知（开关在调用方判断；权限未授权时系统自动不展示）。
+    static func notifyDownloadCompleted(assetName: String, checksumOK: Bool?) {
+        let content = UNMutableNotificationContent()
+        content.title = "下载完成"
+        content.body = checksumOK == false
+            ? "\(assetName) 已下载，但 SHA256 与 GitHub 记录不符，请谨慎使用。"
+            : "\(assetName) 已下载，可在「已下载」里分享或转入签名工具。"
+        content.sound = .default
+        let request = UNNotificationRequest(
+            identifier: "download-\(assetName)-\(Date().timeIntervalSince1970)",
+            content: content,
+            trigger: nil
+        )
+        UNUserNotificationCenter.current().add(request, withCompletionHandler: nil)
     }
 
     static func notifyUpdate(item: TrackedItem) {
@@ -335,5 +379,136 @@ enum NotificationManager {
             trigger: nil
         )
         UNUserNotificationCenter.current().add(request, withCompletionHandler: nil)
+    }
+}
+
+// MARK: - App 自更新弹窗
+
+/// 打开 App 时检查 Getipa 自身新版并弹窗提醒（每次启动最多查一次）。
+/// 复用 LibraryStore 的 self 监控检查结果，不额外打 API；
+/// 「立即更新」复用 DownloadManager 下载最新 IPA，下完打开系统分享页，
+/// 用户自选签名工具（不绑定 LCSign）。失败/无网静默，不弹错误。
+@MainActor
+final class SelfUpdateManager: ObservableObject {
+    static let shared = SelfUpdateManager()
+
+    /// 待弹窗的新版本 tag（nil = 不弹）。
+    @Published var promptTag: String?
+    /// 正在准备/下载新版（驱动进度 sheet）。
+    @Published var isDownloading = false
+    @Published var downloadingAssetURL: String?
+    @Published var downloadingTag: String?
+    /// 下载完成后待打开的分享页（进度 sheet 关闭后由界面消费）。
+    @Published var pendingShareItem: ShareItem?
+    @Published var errorMessage: String?
+
+    private var didCheckThisLaunch = false
+
+    private enum Keys {
+        static let skippedTag = "selfUpdateSkippedTag"
+        static let snoozedTag = "selfUpdateSnoozedTag"
+        static let snoozedDay = "selfUpdateSnoozedDay"
+    }
+
+    var currentTag: String {
+        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0.8"
+        return "v\(version)"
+    }
+
+    /// 启动检查：先跑一遍全部监控检查（含自身，预发布跟随设置），
+    /// 再按稍后/跳过策略决定是否弹窗。检查失败时 latestTag 不更新，静默不弹。
+    func checkOnLaunch() async {
+        guard !didCheckThisLaunch else { return }
+        didCheckThisLaunch = true
+        if !LibraryStore.shared.tracked.isEmpty {
+            await LibraryStore.shared.checkForUpdates()
+        }
+        guard let selfItem = LibraryStore.shared.tracked.first(where: { $0.isSelf }) else { return }
+        let defaults = UserDefaults.standard
+        if SelfUpdatePromptPolicy.shouldPrompt(
+            latestTag: selfItem.latestTag,
+            currentTag: currentTag,
+            skippedTag: defaults.string(forKey: Keys.skippedTag),
+            snoozedTag: defaults.string(forKey: Keys.snoozedTag),
+            snoozedDay: defaults.string(forKey: Keys.snoozedDay),
+            today: SelfUpdatePromptPolicy.dayString(for: Date())) {
+            promptTag = selfItem.latestTag
+        }
+    }
+
+    /// 稍后：今天不再弹，明天恢复提醒。
+    func snooze() {
+        guard let promptTag else { return }
+        let defaults = UserDefaults.standard
+        defaults.set(promptTag, forKey: Keys.snoozedTag)
+        defaults.set(SelfUpdatePromptPolicy.dayString(for: Date()), forKey: Keys.snoozedDay)
+        self.promptTag = nil
+    }
+
+    /// 跳过此版本：该 tag 永不再弹，下个版本再提醒。
+    func skip() {
+        guard let promptTag else { return }
+        UserDefaults.standard.set(promptTag, forKey: Keys.skippedTag)
+        self.promptTag = nil
+    }
+
+    /// 立即更新：下载最新版 IPA（走镜像/代理设置），下完打开分享页。
+    /// 该版本已下载过且文件还在时直接分享已有文件，不重复下载。
+    func startUpdate() {
+        guard let tag = promptTag else { return }
+        promptTag = nil
+        downloadingTag = tag
+        if let existing = LibraryStore.shared.downloads.first(where: {
+            $0.repoFullName.lowercased() == TrackedItem.selfID && $0.tag == tag
+        }), FileManager.default.fileExists(
+            atPath: LibraryStore.shared.fileURL(for: existing).path) {
+            pendingShareItem = ShareItem(url: LibraryStore.shared.fileURL(for: existing))
+            return
+        }
+        isDownloading = true
+        Task { [weak self] in
+            // 等弹窗关闭动画结束再呈现进度 sheet，避免呈现冲突。
+            try? await Task.sleep(nanoseconds: 350_000_000)
+            await self?.prepareAndDownload(tag: tag)
+        }
+    }
+
+    private func prepareAndDownload(tag: String) async {
+        do {
+            let repo = try await GitHubAPI.shared.repository(owner: "sngxpro3", repo: "Getipa")
+            guard let item = try await GitHubAPI.shared.verifiedStoreItem(
+                repo: repo, includePrerelease: AppSettings.shared.includePrerelease),
+                  let asset = item.primaryAsset else {
+                isDownloading = false
+                errorMessage = "最新版没有可下载的 IPA 资产，请稍后再试或到「更新」页查看。"
+                return
+            }
+            downloadingAssetURL = asset.browserDownloadURL
+            DownloadManager.shared.startDownload(item: item, asset: asset) { [weak self] record in
+                guard let self else { return }
+                self.isDownloading = false
+                self.downloadingAssetURL = nil
+                self.pendingShareItem = ShareItem(
+                    url: LibraryStore.shared.fileURL(for: record))
+            } onFailed: { [weak self] message in
+                guard let self else { return }
+                self.isDownloading = false
+                self.downloadingAssetURL = nil
+                if message != "下载已取消。" {
+                    self.errorMessage = "新版下载失败：\(message)可到「更新」页重试。"
+                }
+            }
+        } catch {
+            isDownloading = false
+            errorMessage = "获取新版信息失败：\((error as? LocalizedError)?.errorDescription ?? error.localizedDescription)"
+        }
+    }
+
+    func cancelDownload() {
+        if let downloadingAssetURL {
+            DownloadManager.shared.cancelDownload(url: downloadingAssetURL)
+        }
+        isDownloading = false
+        downloadingAssetURL = nil
     }
 }

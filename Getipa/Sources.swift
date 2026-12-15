@@ -981,7 +981,7 @@ private extension SourceService {
     }
 
     /// 并发 HEAD（上限 headConcurrency），结果与入参同序，失败为 nil。
-    static func headInfoBatch(urlStrings: [String]) async -> [HeadInfo?] {
+    private static func headInfoBatch(urlStrings: [String]) async -> [HeadInfo?] {
         var results = [HeadInfo?](repeating: nil, count: urlStrings.count)
         var start = 0
         while start < urlStrings.count {

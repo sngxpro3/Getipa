@@ -125,19 +125,12 @@ struct StoreView: View {
 
     @ViewBuilder
     private var storeContent: some View {
-        let items: [StoreItem]
-        let loading: Bool
-        switch viewModel.track {
-        case .hot:
-            items = viewModel.hotItems
-            loading = viewModel.isLoadingHot
-        case .recommended:
-            items = viewModel.recommendedItems
-            loading = viewModel.isLoadingRecommended
-        case .sources:
-            items = []
-            loading = false
-        }
+        let items: [StoreItem] = viewModel.track == .hot
+            ? viewModel.hotItems
+            : (viewModel.track == .recommended ? viewModel.recommendedItems : [])
+        let loading: Bool = viewModel.track == .hot
+            ? viewModel.isLoadingHot
+            : (viewModel.track == .recommended ? viewModel.isLoadingRecommended : false)
 
         if items.isEmpty && loading {
             VStack(spacing: 12) {

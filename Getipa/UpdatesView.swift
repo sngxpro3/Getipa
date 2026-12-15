@@ -342,7 +342,10 @@ struct UpdatesView: View {
                let source = sourceStore.source(url: sourceURL),
                let app = sourceStore.app(sourceURL: sourceURL, key: appKey) {
                 NavigationLink {
-                    SourceAppDetailView(source: source, app: app)
+                    SourceAppDetailView(sourceURL: sourceURL,
+                                        appKey: appKey,
+                                        snapshotSource: source,
+                                        snapshotApp: app)
                 } label: {
                     EmptyView()
                 }

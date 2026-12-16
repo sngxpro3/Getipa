@@ -41,6 +41,37 @@ private enum SourceUI {
     static func isHTTPURL(_ urlString: String) -> Bool {
         urlString.lowercased().hasPrefix("http://")
     }
+
+    /// tintColor 十六进制（#RGB / #RRGGBB / #RRGGBBAA）→ Color，解析不了返回 nil。
+    static func tint(_ raw: String?) -> Color? {
+        guard var hex = raw?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !hex.isEmpty else { return nil }
+        if hex.hasPrefix("#") { hex.removeFirst() }
+        if hex.count == 3 {
+            hex = hex.map { "\($0)\($0)" }.joined()
+        }
+        guard hex.count == 6 || hex.count == 8,
+              let value = UInt64(hex, radix: 16) else { return nil }
+        let red, green, blue, alpha: Double
+        if hex.count == 8 {
+            red = Double((value >> 24) & 0xFF) / 255
+            green = Double((value >> 16) & 0xFF) / 255
+            blue = Double((value >> 8) & 0xFF) / 255
+            alpha = Double(value & 0xFF) / 255
+        } else {
+            red = Double((value >> 16) & 0xFF) / 255
+            green = Double((value >> 8) & 0xFF) / 255
+            blue = Double(value & 0xFF) / 255
+            alpha = 1
+        }
+        return Color(red: red, green: green, blue: blue, opacity: alpha)
+    }
+
+    /// 图标 / 截图 URL 按源级镜像开关改写（仅 GitHub 域名）。
+    static func displayURL(_ urlString: String?, source: SoftwareSource,
+                           prefix: String) -> String? {
+        SourceMirror.apply(prefix: prefix, useMirror: source.useMirror, to: urlString)
+    }
 }
 
 // MARK: - 源列表
@@ -48,6 +79,8 @@ private enum SourceUI {
 struct SourcesView: View {
     @ObservedObject private var store = SourceStore.shared
     @State private var showingAddSheet = false
+    /// 预置源一键添加：打开添加页并自动解析该地址。
+    @State private var presetURL: String?
     @State private var pendingDelete: SoftwareSource?
     @State private var refreshingIDs: Set<String> = []
 
@@ -71,6 +104,12 @@ struct SourcesView: View {
         }
         .sheet(isPresented: $showingAddSheet) {
             AddSourceSheet()
+        }
+        .sheet(item: Binding(
+            get: { presetURL.map { PresetSheetItem(url: $0) } },
+            set: { presetURL = $0?.url }
+        )) { item in
+            AddSourceSheet(initialURL: item.url)
         }
         .alert("删除软件源？", isPresented: Binding(
             get: { pendingDelete != nil },
@@ -109,6 +148,20 @@ struct SourcesView: View {
                         .font(.subheadline.weight(.semibold))
                 }
                 .buttonStyle(.borderedProminent)
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("精选源 · 一键添加")
+                        .font(.headline)
+                    ForEach(PresetSources.all) { preset in
+                        presetRow(preset)
+                            .padding(12)
+                            .background(Color.secondary.opacity(0.08),
+                                        in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    }
+                    Text("预置源为第三方聚合源，添加前会先解析预览，确认后再加入。")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
             .padding(.horizontal)
             .padding(.top, 14)
@@ -131,6 +184,7 @@ struct SourcesView: View {
                 .listRowInsets(EdgeInsets())
                 .listRowBackground(Color.clear)
             }
+            presetSection
             Section {
                 ForEach(store.sources) { source in
                     sourceRow(source)
@@ -165,6 +219,51 @@ struct SourcesView: View {
         .refreshable {
             await store.refreshAllEnabled()
         }
+    }
+
+
+    /// 预置精选源（v1.2.0）：一键添加，走与手动添加相同的预览确认。
+    @ViewBuilder
+    private var presetSection: some View {
+        Section {
+            ForEach(PresetSources.all) { preset in
+                presetRow(preset)
+            }
+        } header: {
+            Text("精选源 · 一键添加")
+        } footer: {
+            Text("预置源为第三方聚合源，添加前会先解析预览，确认后再加入。")
+        }
+    }
+
+    private func presetRow(_ preset: PresetSource) -> some View {
+        let added = store.contains(url: preset.url)
+        return HStack(spacing: 12) {
+            Image(systemName: preset.icon)
+                .font(.title2)
+                .foregroundStyle(.indigo)
+                .frame(width: 48, height: 48)
+                .background(Color.indigo.opacity(0.12),
+                            in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            VStack(alignment: .leading, spacing: 3) {
+                Text(preset.name)
+                    .font(.headline)
+                    .lineLimit(1)
+                Text(preset.subtitle)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2)
+                Badge(text: preset.appCountText, color: .indigo)
+            }
+            Spacer(minLength: 0)
+            Button(added ? "已添加" : "添加") {
+                presetURL = preset.url
+            }
+            .buttonStyle(.borderedProminent)
+            .controlSize(.small)
+            .disabled(added)
+        }
+        .padding(.vertical, 2)
     }
 
     private func sourceRow(_ source: SoftwareSource) -> some View {
@@ -228,7 +327,15 @@ struct SourcesView: View {
 
 // MARK: - 添加源
 
+private struct PresetSheetItem: Identifiable {
+    var url: String
+    var id: String { url }
+}
+
 private struct AddSourceSheet: View {
+    /// 预置源一键添加时传入，出现后自动解析。
+    var initialURL: String? = nil
+
     @ObservedObject private var store = SourceStore.shared
     @Environment(\.dismiss) private var dismiss
 
@@ -269,6 +376,12 @@ private struct AddSourceSheet: View {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("添加") { confirmAdd() }
                         .disabled(!canAdd)
+                }
+            }
+            .onAppear {
+                if let initialURL, urlText.isEmpty {
+                    urlText = initialURL
+                    parse()
                 }
             }
             .onChange(of: urlText) { _ in
@@ -561,7 +674,12 @@ struct SourceAppsView: View {
     let sourceURL: String
 
     @ObservedObject private var store = SourceStore.shared
+    @ObservedObject private var settings = AppSettings.shared
     @State private var isRefreshing = false
+    /// 源内搜索（名称 / 副标题 / 开发者）。
+    @State private var searchText = ""
+    /// 选中的分类原始值；nil = 全部。
+    @State private var selectedCategory: String?
 
     private var source: SoftwareSource? {
         store.source(url: sourceURL)
@@ -588,35 +706,187 @@ struct SourceAppsView: View {
         .toolbarBackground(.visible, for: .tabBar)
     }
 
+    /// 该源出现过的分类（按应用数降序）。
+    private func categories(_ source: SoftwareSource) -> [(raw: String, count: Int)] {
+        var counts: [String: Int] = [:]
+        for app in source.apps {
+            if let category = app.category, !category.isEmpty {
+                counts[category, default: 0] += 1
+            }
+        }
+        return counts.map { (raw: $0.key, count: $0.value) }
+            .sorted { $0.count > $1.count }
+    }
+
+    private func filteredApps(_ source: SoftwareSource) -> [SourceApp] {
+        let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased()
+        return source.apps.filter { app in
+            if let selectedCategory, app.category != selectedCategory {
+                return false
+            }
+            guard !query.isEmpty else { return true }
+            let haystack = [app.name, app.subtitle ?? "", app.developerName ?? ""]
+                .joined(separator: " ").lowercased()
+            return haystack.contains(query)
+        }
+    }
+
     private func appList(_ source: SoftwareSource) -> some View {
-        List {
+        let filtered = filteredApps(source)
+        let featured = source.apps.filter { $0.isFeatured }
+        let showFeatured = searchText.trimmingCharacters(in: .whitespaces).isEmpty
+            && selectedCategory == nil && !featured.isEmpty
+        return List {
             Section {
                 header(source)
             }
-            Section {
-                if source.apps.isEmpty {
-                    Text("该源暂无应用条目，下拉刷新试试。")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                } else {
-                    ForEach(source.apps) { app in
+            if !source.news.isEmpty {
+                newsSection(source)
+            }
+            if showFeatured {
+                Section {
+                    ForEach(featured) { app in
                         NavigationLink {
                             SourceAppDetailView(sourceURL: source.url,
                                                 appKey: app.key,
                                                 snapshotSource: source,
                                                 snapshotApp: app)
                         } label: {
-                            appRow(app)
+                            appRow(app, source: source)
+                        }
+                    }
+                } header: {
+                    Text("精选推荐")
+                }
+            }
+            Section {
+                if source.apps.isEmpty {
+                    Text("该源暂无应用条目，下拉刷新试试。")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                } else if filtered.isEmpty {
+                    Text("没有符合搜索 / 分类的应用，换个关键词试试。")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                } else {
+                    ForEach(filtered) { app in
+                        NavigationLink {
+                            SourceAppDetailView(sourceURL: source.url,
+                                                appKey: app.key,
+                                                snapshotSource: source,
+                                                snapshotApp: app)
+                        } label: {
+                            appRow(app, source: source)
                         }
                     }
                 }
             } header: {
-                Text("应用（\(source.apps.count) 个）")
+                Text(filtered.count == source.apps.count
+                     ? "应用（\(source.apps.count) 个）"
+                     : "应用（\(filtered.count)/\(source.apps.count) 个）")
             }
         }
+        .searchable(text: $searchText, prompt: "搜索名称 / 开发者")
         .refreshable {
             await store.refresh(source)
         }
+    }
+
+    /// 源公告（news）：标题 / 日期 / 图片，点击打开链接（页面链接不套镜像）。
+    @ViewBuilder
+    private func newsSection(_ source: SoftwareSource) -> some View {
+        Section {
+            ForEach(source.news.prefix(10)) { item in
+                newsRow(item, source: source)
+            }
+        } header: {
+            Text("源公告")
+        }
+    }
+
+    @ViewBuilder
+    private func newsRow(_ item: SourceNews, source: SoftwareSource) -> some View {
+        let row = HStack(spacing: 12) {
+            if let imageURL = SourceUI.displayURL(item.imageURL, source: source, prefix: settings.mirrorPrefix),
+               let url = URL(string: imageURL) {
+                AsyncImage(url: url) { phase in
+                    switch phase {
+                    case .success(let image):
+                        image.resizable().scaledToFill()
+                    default:
+                        Color.secondary.opacity(0.15)
+                    }
+                }
+                .frame(width: 64, height: 48)
+                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+            }
+            VStack(alignment: .leading, spacing: 3) {
+                Text(item.title)
+                    .font(.subheadline.weight(.medium))
+                    .lineLimit(2)
+                if let caption = item.caption, !caption.isEmpty {
+                    Text(caption)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(2)
+                }
+                if let date = item.date {
+                    Text(Format.date(date))
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            Spacer(minLength: 0)
+            if item.url != nil {
+                Image(systemName: "arrow.up.right.square")
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .padding(.vertical, 2)
+        if let link = item.url, let url = URL(string: link) {
+            Link(destination: url) { row }
+                .foregroundStyle(.primary)
+        } else {
+            row
+        }
+    }
+
+    /// 分类 chips（动态生成，含「全部」）。
+    @ViewBuilder
+    private func categoryChips(_ source: SoftwareSource) -> some View {
+        let cats = categories(source)
+        if cats.count > 1 {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    chip(title: "全部", count: source.apps.count,
+                         selected: selectedCategory == nil) {
+                        selectedCategory = nil
+                    }
+                    ForEach(cats, id: \.raw) { cat in
+                        chip(title: SourceCategory.label(cat.raw), count: cat.count,
+                             selected: selectedCategory == cat.raw) {
+                            selectedCategory = selectedCategory == cat.raw ? nil : cat.raw
+                        }
+                    }
+                }
+                .padding(.vertical, 2)
+            }
+        }
+    }
+
+    private func chip(title: String, count: Int, selected: Bool,
+                      action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text("\(title) \(count)")
+                .font(.caption.weight(.semibold))
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5)
+                .background(selected ? Color.indigo : Color.secondary.opacity(0.15),
+                            in: Capsule())
+                .foregroundStyle(selected ? Color.white : Color.primary)
+        }
+        .buttonStyle(.plain)
     }
 
     private func header(_ source: SoftwareSource) -> some View {
@@ -681,14 +951,28 @@ struct SourceAppsView: View {
                         set: { store.setEnabled(source, $0) }
                        ))
                     .font(.subheadline)
+                Toggle("下载走镜像", isOn: Binding(
+                    get: { source.useMirror },
+                    set: { store.setUseMirror(source, $0) }
+                ))
+                .font(.subheadline)
+                Text(source.useMirror
+                     ? (settings.hasMirrorPrefix
+                        ? "该源的 GitHub 下载 / 图标链接将套用设置里的镜像前缀（\(settings.mirrorPrefix)）。"
+                        : "尚未填写镜像前缀：到「设置」填好镜像前缀后此开关才生效。")
+                     : "开启后，该源的 GitHub 下载 / 图标链接套用设置里的镜像前缀，适合直连慢的源。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
+            categoryChips(source)
         }
         .padding(.vertical, 4)
     }
 
-    private func appRow(_ app: SourceApp) -> some View {
+    private func appRow(_ app: SourceApp, source: SoftwareSource) -> some View {
         HStack(spacing: 12) {
-            RepoAvatar(urlString: app.iconURL, fallbackKey: app.key, size: 52)
+            RepoAvatar(urlString: SourceUI.displayURL(app.iconURL, source: source, prefix: settings.mirrorPrefix),
+                       fallbackKey: app.key, size: 52)
             VStack(alignment: .leading, spacing: 3) {
                 Text(app.name)
                     .font(.headline)
@@ -710,6 +994,13 @@ struct SourceAppsView: View {
                     }
                     if app.versions.count > 1 {
                         Badge(text: "\(app.versions.count) 个版本", color: .purple)
+                    }
+                    if app.isFeatured {
+                        Badge(text: "精选", color: .orange)
+                    }
+                    if let category = app.category, !category.isEmpty {
+                        Badge(text: SourceCategory.label(category),
+                              color: SourceUI.tint(app.tintColor) ?? .gray)
                     }
                 }
                 if let bundleID = app.bundleIdentifier, !bundleID.isEmpty {
@@ -779,6 +1070,32 @@ struct SourceAppDetailView: View {
         List {
             Section {
                 header
+            }
+            if !app.screenshotURLs.isEmpty {
+                Section("截图") {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 10) {
+                            ForEach(app.screenshotURLs, id: \.self) { shot in
+                                if let display = SourceUI.displayURL(shot, source: source, prefix: settings.mirrorPrefix),
+                                   let url = URL(string: display) {
+                                    AsyncImage(url: url) { phase in
+                                        switch phase {
+                                        case .success(let image):
+                                            image.resizable().scaledToFit()
+                                        default:
+                                            Color.secondary.opacity(0.15)
+                                        }
+                                    }
+                                    .frame(height: 320)
+                                    .clipShape(RoundedRectangle(cornerRadius: 12,
+                                                                style: .continuous))
+                                }
+                            }
+                        }
+                        .padding(.vertical, 4)
+                    }
+                    .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 4, trailing: 16))
+                }
             }
             if let description = app.descriptionText,
                !description.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -859,7 +1176,8 @@ struct SourceAppDetailView: View {
     private var header: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 12) {
-                RepoAvatar(urlString: app.iconURL, fallbackKey: app.key, size: 64)
+                RepoAvatar(urlString: SourceUI.displayURL(app.iconURL, source: source, prefix: settings.mirrorPrefix),
+                           fallbackKey: app.key, size: 64)
                 VStack(alignment: .leading, spacing: 3) {
                     Text(app.name)
                         .font(.title3.weight(.bold))
@@ -885,6 +1203,16 @@ struct SourceAppDetailView: View {
                         if isFavorite {
                             Badge(text: "已收藏", color: .orange)
                         }
+                        if app.isFeatured {
+                            Badge(text: "精选", color: .orange)
+                        }
+                        if let category = app.category, !category.isEmpty {
+                            Badge(text: SourceCategory.label(category),
+                                  color: SourceUI.tint(app.tintColor) ?? .gray)
+                        }
+                        if source.useMirror {
+                            Badge(text: "镜像下载", color: .teal)
+                        }
                     }
                     Text("来源：\(source.name)")
                         .font(.caption)
@@ -908,7 +1236,7 @@ struct SourceAppDetailView: View {
                     .frame(maxWidth: .infinity)
             }
             .buttonStyle(.bordered)
-            .tint(.orange)
+            .tint(SourceUI.tint(app.tintColor) ?? .orange)
             if !LCSign.isInstalled {
                 Label("未检测到 LCSign，「一键转入」不可用；可先下载到本地，再用任意签名工具打开。",
                       systemImage: "info.circle")
@@ -1056,16 +1384,18 @@ struct SourceAppDetailView: View {
         // 第三方直链原样传入，不会被镜像前缀拼坏。
         LCSign.importURLString(version.downloadURL,
                                fileName: fileName,
-                               sha256Hex: version.sha256)
+                               sha256Hex: version.sha256,
+                               forceMirror: source.useMirror)
         library.trackSourceImported(source: source, app: app, version: version)
     }
 
-    /// 本地下载入口：镜像开启且链接非 GitHub 时先警告确认。
-    /// DownloadManager 内部对任意链接套镜像（无法从 UI 绕开，
-    /// 见报告），套到第三方直链上大概率失败，故让用户知情选择。
+    /// 本地下载入口：全局镜像开启且链接非 GitHub 时先警告确认。
+    /// 源级镜像开启时只对 GitHub 域名套前缀、非 GitHub 原样直连，
+    /// 不再弹警告。
     @MainActor
     private func requestDownload(_ version: SourceVersion) {
-        if settings.isMirrorActive && !SourceUI.isGitHubURL(version.downloadURL) {
+        if !source.useMirror && settings.isMirrorActive
+            && !SourceUI.isGitHubURL(version.downloadURL) {
             pendingMirrorDownload = version
         } else {
             startDownload(version)
@@ -1079,7 +1409,8 @@ struct SourceAppDetailView: View {
         let (item, asset) = SourceSynthetic.item(source: sourceCopy,
                                                  app: appCopy,
                                                  version: version)
-        downloads.startDownload(item: item, asset: asset) { record in
+        downloads.startDownload(item: item, asset: asset,
+                                forceMirror: sourceCopy.useMirror) { record in
             Task { @MainActor in
                 library.trackSourceDownloaded(source: sourceCopy,
                                               app: appCopy,

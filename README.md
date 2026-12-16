@@ -2,7 +2,7 @@
 
 轻量版 IPA 商店客户端（iOS）：商店化浏览 GitHub Release 中带 IPA 的开源项目，支持本地下载，并可一键转入 LCSign 完成签名与安装。
 
-当前版本：**v1.1.0 (11)**。版本号在 Git tag、Xcode 工程（`MARKETING_VERSION`）、`Info.plist` 与 App 内「设置」页四处保持一致。
+当前版本：**v1.2.0 (12)**。版本号在 Git tag、Xcode 工程（`MARKETING_VERSION`）、`Info.plist` 与 App 内「设置」页四处保持一致。
 
 开发者：**公众号少年歌行pro**
 
@@ -41,7 +41,7 @@
 自带 3 条可选示例前缀（设置页点选自动填入）：
 
 - `https://gh-proxy.com/`
-- `https://ghfast.top/`
+- `https://gh.noki.icu/`
 - `https://gh-proxy.org/`
 
 维护约定：每次发布新版本前，用真实 Release 资产逐条实测以上前缀可用性（下载内容与原链接一致才算可用），失效的更换为新的可用前缀（最近实测：2026-12-13，三条均可用）。
@@ -98,6 +98,14 @@ Getipa 通过 `LSApplicationQueriesSchemes`（含 `loadcontroller`）检测 LCSi
 字段说明：`owner` / `repo` 为 GitHub 仓库；`note` 为推荐语；`category` 为可选分类徽章；`order` 为排序（升序）。增删或调整推荐只需修改并提交这个文件，用户下次打开 App 即可看到，无需发布新版。注意：被推荐仓库的最新 Release 仍需带 IPA 资产才会展示（与热门精选同一验证规则）。
 
 ## 更新日志
+
+### v1.2.0 (12)
+
+- 软件源预置精选源：AltGallery 全量源与镜像版一键添加（走预览确认，已添加不可重复）。
+- 源内搜索与分类筛选：按名称/副标题/开发者搜索，按源内分类 chips 过滤。
+- 源字段补全：应用截图横滑、分类中文标签、主题色点缀、featuredApps 精选区与徽标、源公告（news）列表。
+- 源级「下载走镜像」开关：开启后该源 GitHub 下载/图标链接套用设置里的镜像前缀（页面链接不动），本地下载不再弹非 GitHub 镜像警告。
+- 内置镜像更新：ghfast.top 已失效，替换为 gh.noki.icu（2026-12-16 实测）。
 
 ### v1.1.0 (11)
 

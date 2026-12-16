@@ -24,7 +24,7 @@ final class LibraryStore: ObservableObject {
     /// 自身条目不可暂停、不可取消监控（见 togglePause / cancelMonitoring 的守卫），
     /// 启动时强制恢复为监控中，兜底旧数据或异常状态。
     private func ensureSelfTracked() {
-        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.1.0"
+        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.2.0"
         let currentTag = "v\(version)"
         if let index = tracked.firstIndex(where: { $0.isSelf }) {
             var changed = false
@@ -708,7 +708,7 @@ final class SelfUpdateManager: ObservableObject {
     }
 
     var currentTag: String {
-        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.1.0"
+        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.2.0"
         return "v\(version)"
     }
 

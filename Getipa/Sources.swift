@@ -74,6 +74,14 @@ struct SourceApp: Codable, Hashable, Identifiable {
     var subtitle: String?
     var descriptionText: String?
     var iconURL: String?
+    /// AltSource category 原始值（如 utilities / games），v1.2.0 新增。
+    var category: String?
+    /// AltSource tintColor 原始值（如 #7838E8），v1.2.0 新增。
+    var tintColor: String?
+    /// 截图 URL 列表，v1.2.0 新增。
+    var screenshotURLs: [String] = []
+    /// 是否在源 featuredApps 精选名单内，v1.2.0 新增。
+    var isFeatured: Bool = false
     /// 版本列表，新在前。
     var versions: [SourceVersion]
 
@@ -87,6 +95,10 @@ struct SourceApp: Codable, Hashable, Identifiable {
          subtitle: String? = nil,
          descriptionText: String? = nil,
          iconURL: String? = nil,
+         category: String? = nil,
+         tintColor: String? = nil,
+         screenshotURLs: [String] = [],
+         isFeatured: Bool = false,
          versions: [SourceVersion] = []) {
         self.key = key
         self.name = name
@@ -95,7 +107,68 @@ struct SourceApp: Codable, Hashable, Identifiable {
         self.subtitle = subtitle
         self.descriptionText = descriptionText
         self.iconURL = iconURL
+        self.category = category
+        self.tintColor = tintColor
+        self.screenshotURLs = screenshotURLs
+        self.isFeatured = isFeatured
         self.versions = versions
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case key, name, bundleIdentifier, developerName, subtitle
+        case descriptionText, iconURL, category, tintColor
+        case screenshotURLs, isFeatured, versions
+    }
+
+    /// 旧版 sources.json / 备份缺 v1.2.0 新字段时按默认处理，不整源丢失。
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        key = try container.decode(String.self, forKey: .key)
+        name = try container.decode(String.self, forKey: .name)
+        bundleIdentifier = try container.decodeIfPresent(String.self, forKey: .bundleIdentifier)
+        developerName = try container.decodeIfPresent(String.self, forKey: .developerName)
+        subtitle = try container.decodeIfPresent(String.self, forKey: .subtitle)
+        descriptionText = try container.decodeIfPresent(String.self, forKey: .descriptionText)
+        iconURL = try container.decodeIfPresent(String.self, forKey: .iconURL)
+        category = try container.decodeIfPresent(String.self, forKey: .category)
+        tintColor = try container.decodeIfPresent(String.self, forKey: .tintColor)
+        screenshotURLs = try container.decodeIfPresent([String].self, forKey: .screenshotURLs) ?? []
+        isFeatured = try container.decodeIfPresent(Bool.self, forKey: .isFeatured) ?? false
+        versions = try container.decodeIfPresent([SourceVersion].self, forKey: .versions) ?? []
+    }
+}
+
+/// 源公告（AltSource news 条目），v1.2.0 新增。
+struct SourceNews: Codable, Hashable, Identifiable {
+    var title: String
+    var caption: String?
+    var date: Date?
+    var imageURL: String?
+    /// 点击打开的链接（页面链接，不套镜像）。
+    var url: String?
+
+    var id: String { title + "|" + (url ?? "") + "|" + (date.map { "\($0.timeIntervalSince1970)" } ?? "") }
+
+    init(title: String, caption: String? = nil, date: Date? = nil,
+         imageURL: String? = nil, url: String? = nil) {
+        self.title = title
+        self.caption = caption
+        self.date = date
+        self.imageURL = imageURL
+        self.url = url
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case title, caption, date, imageURL, url
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        title = try container.decodeIfPresent(String.self, forKey: .title) ?? ""
+        caption = try container.decodeIfPresent(String.self, forKey: .caption)
+        date = try container.decodeIfPresent(Date.self, forKey: .date)
+        imageURL = try container.decodeIfPresent(String.self, forKey: .imageURL)
+        url = try container.decodeIfPresent(String.self, forKey: .url)
     }
 }
 
@@ -106,8 +179,14 @@ struct SoftwareSource: Codable, Hashable, Identifiable {
     var kind: SourceKind
     var iconURL: String?
     var subtitle: String?
+    /// 源主题色原始值（如 #1080F0），v1.2.0 新增。
+    var tintColor: String?
     var isEnabled: Bool
+    /// 该源下载走镜像（套用设置里的镜像前缀，仅 GitHub 域名），v1.2.0 新增，默认关。
+    var useMirror: Bool = false
     var apps: [SourceApp]
+    /// 源公告列表（AltSource news），v1.2.0 新增。
+    var news: [SourceNews] = []
     var lastRefreshedAt: Date?
     var lastError: String?
 
@@ -118,8 +197,11 @@ struct SoftwareSource: Codable, Hashable, Identifiable {
          kind: SourceKind,
          iconURL: String? = nil,
          subtitle: String? = nil,
+         tintColor: String? = nil,
          isEnabled: Bool = true,
+         useMirror: Bool = false,
          apps: [SourceApp] = [],
+         news: [SourceNews] = [],
          lastRefreshedAt: Date? = nil,
          lastError: String? = nil) {
         self.url = url
@@ -127,16 +209,124 @@ struct SoftwareSource: Codable, Hashable, Identifiable {
         self.kind = kind
         self.iconURL = iconURL
         self.subtitle = subtitle
+        self.tintColor = tintColor
         self.isEnabled = isEnabled
+        self.useMirror = useMirror
         self.apps = apps
+        self.news = news
         self.lastRefreshedAt = lastRefreshedAt
         self.lastError = lastError
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case url, name, kind, iconURL, subtitle, tintColor
+        case isEnabled, useMirror, apps, news, lastRefreshedAt, lastError
+    }
+
+    /// 旧版 sources.json / 旧备份缺 v1.2.0 新字段时按默认处理。
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        url = try container.decode(String.self, forKey: .url)
+        name = try container.decode(String.self, forKey: .name)
+        kind = try container.decode(SourceKind.self, forKey: .kind)
+        iconURL = try container.decodeIfPresent(String.self, forKey: .iconURL)
+        subtitle = try container.decodeIfPresent(String.self, forKey: .subtitle)
+        tintColor = try container.decodeIfPresent(String.self, forKey: .tintColor)
+        isEnabled = try container.decodeIfPresent(Bool.self, forKey: .isEnabled) ?? true
+        useMirror = try container.decodeIfPresent(Bool.self, forKey: .useMirror) ?? false
+        apps = try container.decodeIfPresent([SourceApp].self, forKey: .apps) ?? []
+        news = try container.decodeIfPresent([SourceNews].self, forKey: .news) ?? []
+        lastRefreshedAt = try container.decodeIfPresent(Date.self, forKey: .lastRefreshedAt)
+        lastError = try container.decodeIfPresent(String.self, forKey: .lastError)
     }
 }
 
 /// 添加源前的预览：source.apps 即预览 / 可选条目，用户选定后再写入 SourceStore。
 struct SourcePreview {
     var source: SoftwareSource
+}
+
+// MARK: - 源级镜像（v1.2.0）
+
+/// 源级「下载走镜像」：只改写实际要下载 / 加载的 GitHub 域名 URL
+/// （github.com、*.github.com、raw.githubusercontent.com），
+/// 页面链接（news url、源地址本身）不动；已带前缀的不重复套。
+enum SourceMirror {
+    static func isGitHubHosted(_ urlString: String) -> Bool {
+        let host = URL(string: urlString)?.host?.lowercased() ?? ""
+        return host == "github.com" || host.hasSuffix(".github.com")
+            || host == "raw.githubusercontent.com"
+    }
+
+    /// useMirror 开且前缀非空且为 GitHub 域名时套前缀，否则原样返回。
+    static func apply(prefix: String, useMirror: Bool, to urlString: String?) -> String? {
+        guard let urlString else { return nil }
+        guard useMirror, isGitHubHosted(urlString) else { return urlString }
+        return MirrorApplier.apply(prefix: prefix, enabled: true, to: urlString)
+    }
+}
+
+// MARK: - 分类中文标签（v1.2.0）
+
+enum SourceCategory {
+    /// AltSource category 原始值 → 中文标签；未知值原样显示。
+    static func label(_ raw: String) -> String {
+        switch raw.lowercased() {
+        case "utilities", "utility", "tools": return "工具"
+        case "entertainment": return "影音娱乐"
+        case "games", "game": return "游戏"
+        case "social", "social-networking": return "社交"
+        case "developer", "developer-tools": return "开发"
+        case "photo-video", "photo", "video": return "影音"
+        case "lifestyle": return "生活"
+        case "productivity": return "效率"
+        case "education": return "教育"
+        case "finance": return "财务"
+        case "health-fitness", "health", "fitness": return "健康"
+        case "music": return "音乐"
+        case "news": return "新闻"
+        case "navigation", "travel": return "出行"
+        case "shopping": return "购物"
+        case "sports": return "体育"
+        case "weather": return "天气"
+        case "books", "reference": return "阅读"
+        case "business": return "商务"
+        case "graphics-design", "design": return "设计"
+        case "other": return "其他"
+        default: return raw
+        }
+    }
+}
+
+// MARK: - 预置精选源（v1.2.0）
+
+/// 软件源页一键添加的口碑聚合源。只预置地址与文案，
+/// 添加时走与手动添加相同的预览 / 信任流程。
+struct PresetSource: Identifiable {
+    var name: String
+    var subtitle: String
+    var appCountText: String
+    var url: String
+    var icon: String
+
+    var id: String { url }
+}
+
+enum PresetSources {
+    static let all: [PresetSource] = [
+        PresetSource(
+            name: "AltGallery 精选源",
+            subtitle: "开源 iOS 应用精选聚合，每 6 小时自动更新",
+            appCountText: "130+ 个应用",
+            url: "https://raw.githubusercontent.com/bebound/AltGallery/master/all-apps.json",
+            icon: "photo.stack.fill"),
+        PresetSource(
+            name: "AltGallery 镜像版",
+            subtitle: "同上，图标与下载链接已套镜像，国内直连更稳",
+            appCountText: "130+ 个应用",
+            url: "https://raw.githubusercontent.com/bebound/AltGallery/master/all-apps-proxy.json",
+            icon: "bolt.horizontal.circle.fill"),
+    ]
 }
 
 enum SourceError: LocalizedError {
@@ -277,7 +467,7 @@ enum SourceLink {
 // MARK: - 源服务（预览 / 刷新 / 指纹）
 
 enum SourceService {
-    private static let userAgent = "Getipa/1.1.0 (iOS)"
+    private static let userAgent = "Getipa/1.2.0 (iOS)"
     private static let maxResponseBytes = 5 * 1024 * 1024
     private static let maxWebApps = 50
     private static let headConcurrency = 4
@@ -326,7 +516,9 @@ enum SourceService {
             result.name = preview.source.name
             result.iconURL = preview.source.iconURL
             result.subtitle = preview.source.subtitle
+            result.tintColor = preview.source.tintColor
             result.apps = preview.source.apps
+            result.news = preview.source.news
             result.lastRefreshedAt = Date()
             result.lastError = nil
             return result
@@ -560,12 +752,29 @@ enum SourceService {
 private extension SourceService {
     static func parseAltSource(dict: [String: Any], rawApps: [Any],
                                sourceURL: URL, normalized: String) throws -> SoftwareSource {
+        // featuredApps：bundleId 字符串数组（个别源写成对象数组，取 bundleIdentifier）。
+        var featuredKeys = Set<String>()
+        if let rawFeatured = dict["featuredApps"] as? [Any] {
+            for entry in rawFeatured {
+                if let string = entry as? String {
+                    featuredKeys.insert(string)
+                } else if let entryDict = entry as? [String: Any],
+                          let bundleID = stringValue(entryDict,
+                                                     ["bundleIdentifier", "bundleID", "bundleId"]) {
+                    featuredKeys.insert(bundleID)
+                }
+            }
+        }
         var apps: [SourceApp] = []
         var seenKeys = Set<String>()
         for rawApp in rawApps {
             guard let appDict = rawApp as? [String: Any],
-                  let app = parseAltApp(appDict, baseURL: sourceURL),
+                  var app = parseAltApp(appDict, baseURL: sourceURL),
                   !seenKeys.contains(app.key) else { continue }
+            if featuredKeys.contains(app.key)
+                || (app.bundleIdentifier.map { featuredKeys.contains($0) } ?? false) {
+                app.isFeatured = true
+            }
             seenKeys.insert(app.key)
             apps.append(app)
         }
@@ -579,8 +788,36 @@ private extension SourceService {
                               kind: .json,
                               iconURL: resolvedURLString(stringValue(dict, ["iconURL", "icon"]), base: sourceURL),
                               subtitle: subtitle,
+                              tintColor: stringValue(dict, ["tintColor", "tint"]),
                               apps: apps,
+                              news: parseAltNews(dict["news"], baseURL: sourceURL),
                               lastRefreshedAt: Date())
+    }
+
+    /// 解析 news 公告数组；标题缺失的条目丢弃，单条坏不拖垮整源。
+    static func parseAltNews(_ raw: Any?, baseURL: URL) -> [SourceNews] {
+        guard let rawNews = raw as? [Any] else { return [] }
+        var news: [SourceNews] = []
+        for entry in rawNews {
+            guard let entryDict = entry as? [String: Any],
+                  let title = stringValue(entryDict, ["title"]) else { continue }
+            news.append(SourceNews(
+                title: title,
+                caption: stringValue(entryDict, ["caption", "subtitle", "description"]),
+                date: dateValue(entryDict, ["date"]),
+                imageURL: resolvedURLString(
+                    stringValue(entryDict, ["imageURL", "image", "iconURL"]), base: baseURL),
+                url: resolvedURLString(stringValue(entryDict, ["url", "link"]), base: baseURL)))
+        }
+        // 有日期的按新到旧；无日期保持源顺序垫底。
+        return news.enumerated().sorted { lhs, rhs in
+            switch (lhs.element.date, rhs.element.date) {
+            case let (left?, right?): return left > right
+            case (_?, nil): return true
+            case (nil, _?): return false
+            case (nil, nil): return lhs.offset < rhs.offset
+            }
+        }.map(\.element)
     }
 
     static func parseAltApp(_ dict: [String: Any], baseURL: URL) -> SourceApp? {
@@ -624,7 +861,31 @@ private extension SourceService {
                          subtitle: stringValue(dict, ["subtitle"]),
                          descriptionText: stringValue(dict, ["localizedDescription", "description"]),
                          iconURL: resolvedURLString(stringValue(dict, ["iconURL", "icon"]), base: baseURL),
+                         category: stringValue(dict, ["category"]),
+                         tintColor: stringValue(dict, ["tintColor", "tint"]),
+                         screenshotURLs: screenshotURLStrings(dict["screenshots"], baseURL: baseURL),
                          versions: versions)
+    }
+
+    /// screenshots 兼容字符串数组与对象数组（imageURL / url 字段）。
+    static func screenshotURLStrings(_ raw: Any?, baseURL: URL) -> [String] {
+        guard let rawShots = raw as? [Any] else { return [] }
+        var urls: [String] = []
+        for entry in rawShots {
+            let candidate: String?
+            if let string = entry as? String {
+                candidate = string
+            } else if let entryDict = entry as? [String: Any] {
+                candidate = stringValue(entryDict, ["imageURL", "url", "image"])
+            } else {
+                candidate = nil
+            }
+            if let resolved = resolvedURLString(candidate, base: baseURL),
+               !urls.contains(resolved) {
+                urls.append(resolved)
+            }
+        }
+        return urls
     }
 
     static func parseAltVersion(_ dict: [String: Any], baseURL: URL) -> SourceVersion? {
@@ -1109,6 +1370,13 @@ final class SourceStore: ObservableObject {
     func setEnabled(_ source: SoftwareSource, _ enabled: Bool) {
         guard let index = sources.firstIndex(where: { $0.id == source.id }) else { return }
         sources[index].isEnabled = enabled
+        persist()
+    }
+
+    /// 源级下载镜像开关（v1.2.0）。
+    func setUseMirror(_ source: SoftwareSource, _ useMirror: Bool) {
+        guard let index = sources.firstIndex(where: { $0.id == source.id }) else { return }
+        sources[index].useMirror = useMirror
         persist()
     }
 

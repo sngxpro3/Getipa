@@ -72,17 +72,29 @@ final class AppSettings: ObservableObject {
     func mirrored(_ urlString: String) -> String {
         MirrorApplier.apply(prefix: mirrorPrefix, enabled: mirrorEnabled, to: urlString)
     }
+
+    /// 镜像前缀是否已填写（源级镜像开关据此判断能否生效）。
+    var hasMirrorPrefix: Bool {
+        !mirrorPrefix.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    /// 不看全局开关、只要填了前缀就套镜像（源级「下载走镜像」用，
+    /// 域名过滤由 SourceMirror 负责）。
+    func mirroredWithPrefix(_ urlString: String) -> String {
+        MirrorApplier.apply(prefix: mirrorPrefix, enabled: true, to: urlString)
+    }
 }
 
 /// 自带可选下载镜像前缀示例（设置页点选自动填入）。
 /// 约定：每次发版前必须用真实 Release 资产逐条实测可用性，失效的更换为新的可用前缀。
-/// 最近实测：2026-12-13，三条单连接均可用且下载内容与原链接一致；
-/// 同日并行分块实测发现镜像站普遍限制单 IP 并发（gh-proxy.com 并行时
+/// 最近实测：2026-12-16，gh-proxy.com / gh-proxy.org 正常（206、内容与直连一致），
+/// ghfast.top 连接失败已替换为 gh.noki.icu（206、内容一致）；
+/// 2026-12-13 并行分块实测发现镜像站普遍限制单 IP 并发（gh-proxy.com 并行时
 /// 有块卡死、gh-proxy.org 直接 429 限流），故镜像模式强制单连接下载。
 enum MirrorExamples {
     static let prefixes: [String] = [
         "https://gh-proxy.com/",
-        "https://ghfast.top/",
+        "https://gh.noki.icu/",
         "https://gh-proxy.org/",
     ]
 }

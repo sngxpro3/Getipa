@@ -103,31 +103,47 @@ struct SourcesView: View {
 
     init() {
         // 已有自定义源的老用户默认落自定义源；新用户先看精选源。
-        _segment = State(initialValue: SourceStore.shared.sources.isEmpty
-                         ? .featured : .custom)
+        // SourceStore 是 @MainActor 类，View 的 init 不在主 actor 隔离内，
+        // 同步读 sources 会报 actor 隔离错误；本视图只在主线程的
+        // StoreView 内容区创建，用 assumeIsolated 明确这一前提。
+        let initial: Segment = MainActor.assumeIsolated {
+            SourceStore.shared.sources.isEmpty ? Segment.featured : Segment.custom
+        }
+        _segment = State(initialValue: initial)
+    }
+
+    /// 顶部分段选择器（拆出 body，降低单表达式类型检查负担）。
+    private var segmentPicker: some View {
+        Picker("软件源", selection: $segment) {
+            ForEach(Segment.allCases) { item in
+                Text(item.rawValue).tag(item)
+            }
+        }
+        .pickerStyle(.segmented)
+        .padding(.horizontal)
+        .padding(.vertical, 10)
+    }
+
+    /// 分段内容（拆出 body，避免 VStack 内 switch + 条件分支
+    /// 把类型检查拖超时，与 StoreView.content 同模式）。
+    @ViewBuilder
+    private var segmentContent: some View {
+        switch segment {
+        case .featured:
+            featuredList
+        case .custom:
+            if store.sources.isEmpty {
+                emptyState
+            } else {
+                sourceList
+            }
+        }
     }
 
     var body: some View {
         VStack(spacing: 0) {
-            Picker("软件源", selection: $segment) {
-                ForEach(Segment.allCases) { item in
-                    Text(item.rawValue).tag(item)
-                }
-            }
-            .pickerStyle(.segmented)
-            .padding(.horizontal)
-            .padding(.vertical, 10)
-
-            switch segment {
-            case .featured:
-                featuredList
-            case .custom:
-                if store.sources.isEmpty {
-                    emptyState
-                } else {
-                    sourceList
-                }
-            }
+            segmentPicker
+            segmentContent
         }
         .background(Color(.systemGroupedBackground))
         .task {
@@ -292,47 +308,10 @@ struct SourcesView: View {
                         ProgressView().controlSize(.small)
                     }
                 }
-                if featuredSources.isEmpty {
-                    if featuredLoaded {
-                        Label("暂无推送源，敬请期待。可先添加下方预设源。",
-                              systemImage: "sparkles")
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(14)
-                            .background(Color.secondary.opacity(0.08),
-                                        in: RoundedRectangle(cornerRadius: 14,
-                                                             style: .continuous))
-                    } else {
-                        HStack(spacing: 8) {
-                            ProgressView().controlSize(.small)
-                            Text("正在加载推荐源…")
-                                .font(.subheadline)
-                                .foregroundStyle(.secondary)
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(14)
-                    }
-                } else {
-                    ForEach(featuredSources) { featured in
-                        GoldSourceCard(
-                            featured: featured,
-                            isAdded: store.contains(url: featured.url),
-                            isOpening: openingFeaturedURL == featured.url,
-                            onOpen: { openFeatured(featured) },
-                            onAdd: { addSheetURL = featured.url }
-                        )
-                    }
-                }
+                featuredCards
                 Text("预设源 · 一键添加")
                     .font(.headline)
-                ForEach(PresetSources.all) { preset in
-                    presetRow(preset)
-                        .padding(12)
-                        .background(Color.secondary.opacity(0.08),
-                                    in: RoundedRectangle(cornerRadius: 14,
-                                                         style: .continuous))
-                }
+                presetCards
                 Text("预置源为第三方聚合源，添加前会先解析预览，确认后再加入。")
                     .font(.caption)
                     .foregroundStyle(.secondary)
@@ -343,6 +322,61 @@ struct SourcesView: View {
         }
         .refreshable {
             await loadFeatured()
+        }
+    }
+
+    /// 推送源金卡区（拆出 featuredList，降低类型检查负担）。
+    @ViewBuilder
+    private var featuredCards: some View {
+        if featuredSources.isEmpty {
+            if featuredLoaded {
+                Label("暂无推送源，敬请期待。可先添加下方预设源。",
+                      systemImage: "sparkles")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(14)
+                    .background(Color.secondary.opacity(0.08),
+                                in: RoundedRectangle(cornerRadius: 14,
+                                                     style: .continuous))
+            } else {
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small)
+                    Text("正在加载推荐源…")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(14)
+            }
+        } else {
+            ForEach(featuredSources) { featured in
+                GoldSourceCard(
+                    featured: featured,
+                    isAdded: store.contains(url: featured.url),
+                    isOpening: openingFeaturedURL == featured.url,
+                    // onOpen 是普通 () -> Void 闭包，不继承主 actor 隔离；
+                    // openFeatured 是 @MainActor 方法，显式跳回主 actor 调用，
+                    // 避免同步非隔离上下文调用主 actor 方法的隔离错误。
+                    onOpen: {
+                        Task { @MainActor in
+                            openFeatured(featured)
+                        }
+                    },
+                    onAdd: { addSheetURL = featured.url }
+                )
+            }
+        }
+    }
+
+    /// 预设源一键添加卡区（拆出 featuredList，降低类型检查负担）。
+    private var presetCards: some View {
+        ForEach(PresetSources.all) { preset in
+            presetRow(preset)
+                .padding(12)
+                .background(Color.secondary.opacity(0.08),
+                            in: RoundedRectangle(cornerRadius: 14,
+                                                 style: .continuous))
         }
     }
 
@@ -516,57 +550,14 @@ private struct GoldSourceCard: View {
             }
             .buttonStyle(.plain)
             .disabled(isOpening)
-            HStack(spacing: 8) {
-                Text(bottomLeadingText)
-                    .font(.caption)
-                    .foregroundStyle(Self.cream.opacity(0.55))
-                    .lineLimit(1)
-                Spacer(minLength: 0)
-                if isOpening {
-                    HStack(spacing: 6) {
-                        ProgressView()
-                            .controlSize(.small)
-                            .tint(Self.lightGold)
-                        Text("打开中…")
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(Self.lightGold)
-                    }
-                } else {
-                    Button(action: onAdd) {
-                        Text(isAdded ? "已添加 ✓" : "添加为我的源 ›")
-                            .font(.subheadline.weight(.bold))
-                            .foregroundStyle(isAdded
-                                             ? Self.cream.opacity(0.5)
-                                             : Self.lightGold)
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(isAdded)
-                }
-            }
+            bottomRow
         }
         .padding(16)
-        .background(
-            LinearGradient(
-                colors: [Color(red: 0.11, green: 0.09, blue: 0.04),
-                         Color(red: 0.05, green: 0.04, blue: 0.02)],
-                startPoint: .topLeading, endPoint: .bottomTrailing),
-            in: RoundedRectangle(cornerRadius: 20, style: .continuous)
-        )
+        .background(cardBackground,
+                    in: RoundedRectangle(cornerRadius: 20, style: .continuous))
         .overlay { sheen }
-        .overlay {
-            RoundedRectangle(cornerRadius: 20, style: .continuous)
-                .stroke(
-                    LinearGradient(colors: [Self.lightGold, Self.gold,
-                                            Self.lightGold.opacity(0.6)],
-                                   startPoint: .topLeading,
-                                   endPoint: .bottomTrailing),
-                    lineWidth: 1.5)
-        }
-        .overlay {
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .stroke(Self.gold.opacity(0.35), lineWidth: 0.75)
-                .padding(4)
-        }
+        .overlay { goldBorder }
+        .overlay { innerBorder }
         .shadow(color: Self.gold.opacity(0.25), radius: 10, y: 4)
         .onAppear {
             guard !reduceMotion else { return }
@@ -575,6 +566,61 @@ private struct GoldSourceCard: View {
                 sheenOffset = 1.1
             }
         }
+    }
+
+    /// 卡片底行：分类 / 域名 + 打开中状态或一键添加按钮
+    /// （拆出 body，降低单表达式类型检查负担）。
+    private var bottomRow: some View {
+        HStack(spacing: 8) {
+            Text(bottomLeadingText)
+                .font(.caption)
+                .foregroundStyle(Self.cream.opacity(0.55))
+                .lineLimit(1)
+            Spacer(minLength: 0)
+            if isOpening {
+                HStack(spacing: 6) {
+                    ProgressView()
+                        .controlSize(.small)
+                        .tint(Self.lightGold)
+                    Text("打开中…")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(Self.lightGold)
+                }
+            } else {
+                Button(action: onAdd) {
+                    Text(isAdded ? "已添加 ✓" : "添加为我的源 ›")
+                        .font(.subheadline.weight(.bold))
+                        .foregroundStyle(isAdded
+                                         ? Self.cream.opacity(0.5)
+                                         : Self.lightGold)
+                }
+                .buttonStyle(.plain)
+                .disabled(isAdded)
+            }
+        }
+    }
+
+    private var cardBackground: LinearGradient {
+        LinearGradient(
+            colors: [Color(red: 0.11, green: 0.09, blue: 0.04),
+                     Color(red: 0.05, green: 0.04, blue: 0.02)],
+            startPoint: .topLeading, endPoint: .bottomTrailing)
+    }
+
+    private var goldBorder: some View {
+        RoundedRectangle(cornerRadius: 20, style: .continuous)
+            .stroke(
+                LinearGradient(colors: [Self.lightGold, Self.gold,
+                                        Self.lightGold.opacity(0.6)],
+                               startPoint: .topLeading,
+                               endPoint: .bottomTrailing),
+                lineWidth: 1.5)
+    }
+
+    private var innerBorder: some View {
+        RoundedRectangle(cornerRadius: 16, style: .continuous)
+            .stroke(Self.gold.opacity(0.35), lineWidth: 0.75)
+            .padding(4)
     }
 
     private var header: some View {
@@ -597,30 +643,36 @@ private struct GoldSourceCard: View {
                 Text("整源推荐 · 点开看全部应用")
                     .font(.caption)
                     .foregroundStyle(Self.cream.opacity(0.65))
-                HStack(spacing: 6) {
-                    Text("★ 推荐源")
-                        .font(.caption2.weight(.bold))
-                        .foregroundStyle(Self.darkText)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 3)
-                        .background(
-                            LinearGradient(colors: [Self.lightGold, Self.gold],
-                                           startPoint: .leading,
-                                           endPoint: .trailing),
-                            in: Capsule())
-                    if let appCount = featured.appCount {
-                        goldCapsule("共 \(appCount) 个应用")
-                    }
-                    if let category = featured.category, !category.isEmpty {
-                        goldCapsule(category)
-                    }
-                }
+                badgeRow
             }
             Spacer(minLength: 0)
             Image(systemName: "chevron.right")
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(Self.lightGold.opacity(0.7))
                 .padding(.top, 4)
+        }
+    }
+
+    /// 头部徽章行：推荐源金标 + 应用数 / 分类胶囊
+    /// （拆出 header，降低单表达式类型检查负担）。
+    private var badgeRow: some View {
+        HStack(spacing: 6) {
+            Text("★ 推荐源")
+                .font(.caption2.weight(.bold))
+                .foregroundStyle(Self.darkText)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 3)
+                .background(
+                    LinearGradient(colors: [Self.lightGold, Self.gold],
+                                   startPoint: .leading,
+                                   endPoint: .trailing),
+                    in: Capsule())
+            if let appCount = featured.appCount {
+                goldCapsule("共 \(appCount) 个应用")
+            }
+            if let category = featured.category, !category.isEmpty {
+                goldCapsule(category)
+            }
         }
     }
 
@@ -1385,47 +1437,53 @@ struct SourceAppsView: View {
             if featuredNote != nil || featuredCategory != nil || !isInStore {
                 featuredBanner(source)
             }
-            VStack(alignment: .leading, spacing: 8) {
-                Button {
-                    refresh(source)
-                } label: {
-                    if isRefreshing {
-                        HStack(spacing: 6) {
-                            ProgressView().controlSize(.small)
-                            Text("刷新中…")
-                        }
-                        .font(.subheadline.weight(.semibold))
-                    } else {
-                        Label("刷新此源", systemImage: "arrow.clockwise")
-                            .font(.subheadline.weight(.semibold))
-                    }
-                }
-                .buttonStyle(.bordered)
-                .disabled(isRefreshing)
-                if isInStore {
-                    Toggle(source.isEnabled ? "监控更新中" : "已停用监控",
-                           isOn: Binding(
-                            get: { source.isEnabled },
-                            set: { store.setEnabled(source, $0) }
-                           ))
-                        .font(.subheadline)
-                    Toggle("下载走镜像", isOn: Binding(
-                        get: { source.useMirror },
-                        set: { store.setUseMirror(source, $0) }
-                    ))
-                    .font(.subheadline)
-                    Text(source.useMirror
-                         ? (settings.hasMirrorPrefix
-                            ? "该源的 GitHub 下载 / 图标链接将套用设置里的镜像前缀（\(settings.mirrorPrefix)）。"
-                            : "尚未填写镜像前缀：到「设置」填好镜像前缀后此开关才生效。")
-                         : "开启后，该源的 GitHub 下载 / 图标链接套用设置里的镜像前缀，适合直连慢的源。")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-            }
+            sourceActions(source)
             // 分类 chips 已移到列表顶部吸顶（safeAreaInset），此处不再重复。
         }
         .padding(.vertical, 4)
+    }
+
+    /// 源头动作区：刷新按钮 + 监控 / 镜像开关（未添加的临时源不显示开关）。
+    /// 拆出 header，降低单表达式类型检查负担。
+    private func sourceActions(_ source: SoftwareSource) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Button {
+                refresh(source)
+            } label: {
+                if isRefreshing {
+                    HStack(spacing: 6) {
+                        ProgressView().controlSize(.small)
+                        Text("刷新中…")
+                    }
+                    .font(.subheadline.weight(.semibold))
+                } else {
+                    Label("刷新此源", systemImage: "arrow.clockwise")
+                        .font(.subheadline.weight(.semibold))
+                }
+            }
+            .buttonStyle(.bordered)
+            .disabled(isRefreshing)
+            if isInStore {
+                Toggle(source.isEnabled ? "监控更新中" : "已停用监控",
+                       isOn: Binding(
+                        get: { source.isEnabled },
+                        set: { store.setEnabled(source, $0) }
+                       ))
+                    .font(.subheadline)
+                Toggle("下载走镜像", isOn: Binding(
+                    get: { source.useMirror },
+                    set: { store.setUseMirror(source, $0) }
+                ))
+                .font(.subheadline)
+                Text(source.useMirror
+                     ? (settings.hasMirrorPrefix
+                        ? "该源的 GitHub 下载 / 图标链接将套用设置里的镜像前缀（\(settings.mirrorPrefix)）。"
+                        : "尚未填写镜像前缀：到「设置」填好镜像前缀后此开关才生效。")
+                     : "开启后，该源的 GitHub 下载 / 图标链接套用设置里的镜像前缀，适合直连慢的源。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
     }
 
     private func appRow(_ app: SourceApp, source: SoftwareSource) -> some View {

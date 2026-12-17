@@ -476,10 +476,10 @@ final class StoreViewModel: ObservableObject {
         if let publishedAt = item.release.publishedAt {
             let ageDays = now.timeIntervalSince(publishedAt) / 86_400
             switch ageDays {
-            case ..<7: weight += 1.0       // 含未来日期（源日期写错）按最新算
-            case ..<30: weight += 0.6
-            case ..<90: weight += 0.3
-            case ..<365: weight += 0.1
+            case ..<7.0: weight += 1.0     // 含未来日期（源日期写错）按最新算
+            case ..<30.0: weight += 0.6
+            case ..<90.0: weight += 0.3
+            case ..<365.0: weight += 0.1
             default: break
             }
         }
@@ -1280,9 +1280,10 @@ final class StoreViewModel: ObservableObject {
     ///   本轮看过、不重复出现，保住轮次洗牌不重复的承诺；新加源的
     ///   新应用没有展示记录，下一批即可抽到。
     private func syncCustomSourcePool() {
-        let enabledSources = SourceStore.shared.sources.filter { $0.isEnabled }
-        let nonSourceItems = hotPool.filter { !$0.isFromCustomSource }
-        let nonSourceByID = Dictionary(
+        let enabledSources: [SoftwareSource] =
+            SourceStore.shared.sources.filter { $0.isEnabled }
+        let nonSourceItems: [StoreItem] = hotPool.filter { !$0.isFromCustomSource }
+        let nonSourceByID: [String: StoreItem] = Dictionary(
             uniqueKeysWithValues: nonSourceItems.map { ($0.id, $0) })
         var takenIDs = Set(nonSourceByID.keys)
         var takenBundles = Set<String>()
@@ -1296,7 +1297,8 @@ final class StoreViewModel: ObservableObject {
         for source in enabledSources {
             // 源内按更新时间取新：最新版本日期降序，无日期垫底，
             // 同日期精选优先、再按名称，保证截断结果稳定可预期。
-            let sortedApps = source.apps.sorted { lhs, rhs in
+            let sortedApps: [SourceApp] = source.apps.sorted {
+                (lhs: SourceApp, rhs: SourceApp) -> Bool in
                 let lhsDate = lhs.latestVersion?.date
                 let rhsDate = rhs.latestVersion?.date
                 if lhsDate != rhsDate {
@@ -1325,10 +1327,11 @@ final class StoreViewModel: ObservableObject {
             }
         }
 
-        let desiredByID = Dictionary(uniqueKeysWithValues: desired.map { ($0.id, $0) })
+        let desiredByID: [String: StoreItem] = Dictionary(
+            uniqueKeysWithValues: desired.map { ($0.id, $0) })
         // 当前批对齐（池子没变也要做：批里可能留着已被 GitHub 版
         // 顶替或刚被屏蔽的旧源条目）。
-        hotItems = hotItems.compactMap { item in
+        hotItems = hotItems.compactMap { (item: StoreItem) -> StoreItem? in
             guard item.isFromCustomSource else { return item }
             return desiredByID[item.id] ?? nonSourceByID[item.id]
         }
@@ -1389,7 +1392,10 @@ final class StoreViewModel: ObservableObject {
         let digest = DigestParser.sha256Hex(from: version.sha256)
             .map { "sha256:" + $0 }
         let versionLabel = nonEmpty(version.version)
-        let releaseName = [appName, versionLabel].compactMap { $0 }
+        // 显式标 [String?]：appName 是 String、versionLabel 是 String?，
+        // 不靠数组字面量可选提升推断元素类型。
+        let releaseNameParts: [String?] = [appName, versionLabel]
+        let releaseName = releaseNameParts.compactMap { $0 }
             .joined(separator: " ")
         let description = nonEmpty(app.subtitle) ?? nonEmpty(app.descriptionText)
         let topics = sourceCategoryTopics(category: app.category)

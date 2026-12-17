@@ -211,21 +211,24 @@ struct StoreItem: Codable, Hashable, Identifiable {
     let repo: GHRepository
     let release: GHRelease
     /// 仅推荐链路有值：少年歌行pro 的推荐语。
-    var recommendationNote: String?
-    var recommendationCategory: String?
+    /// 可选字段全部显式给 nil 默认值：成员初始化器因此可省略这些参数，
+    /// GitHubAPI/DetailView/SourceViews 等旧调用点 StoreItem(repo:release:)
+    /// 不受 v1.3.2 新增字段影响。
+    var recommendationNote: String? = nil
+    var recommendationCategory: String? = nil
     /// 应用 bundleId（v1.3.2 新增）：AltGallery / 自定义软件源条目有值，
     /// GitHub 搜索验证条目无从得知为 nil。热门池靠它跨来源去重
     /// （同一应用不同仓库/不同源只留一条，GitHub 条目优先）。
-    var bundleIdentifier: String?
+    var bundleIdentifier: String? = nil
     /// 自定义软件源来源（v1.3.2 新增，全部可选）：热门池自动纳入
     /// 用户已启用源的应用时填写，GitHub / AltGallery / 推荐条目为 nil。
     /// originSourceURL 是源条目的可识别标记：热门加载/刷新时按已启用源
     /// 重算源条目集合，加源扩池、删源/停用同步移除、源刷新同步更新，
     /// 都靠它把源条目与 GitHub 条目区分开。originAppKey 为源内稳定键
     /// （SourceApp.key），详情页据此回查 SourceStore 的最新数据。
-    var originSourceName: String?
-    var originSourceURL: String?
-    var originAppKey: String?
+    var originSourceName: String? = nil
+    var originSourceURL: String? = nil
+    var originAppKey: String? = nil
     /// 是否合成条目（v1.3.2 新增）：源应用下载链接不是 GitHub Release
     /// 直链时，repo 是合成的展示模型（owner 固定 "source"、name 为
     /// 应用名、fullName 为 bundleId 等展示串），不存在真实仓库。
@@ -233,7 +236,7 @@ struct StoreItem: Codable, Hashable, Identifiable {
     /// 监控都按源走），不能走 GitHub 详情页（历史版本/收藏会打假仓库）；
     /// false/nil 表示 repo 是真实 GitHub 仓库（源条目解析出真实
     /// owner/repo 时也为 false，详情走 GitHub 页）。
-    var originIsSynthetic: Bool?
+    var originIsSynthetic: Bool? = nil
 
     /// 合成源条目的 id 用 SourceTrackedID 的稳定哈希（与软件源监控
     /// 条目同一身份规则），因为其 repo.fullName 只是展示串、可能重名；

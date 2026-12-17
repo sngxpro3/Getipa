@@ -123,6 +123,44 @@ struct StoreView: View {
         }
     }
 
+    /// 商店列表行：抽成独立函数，避免 storeContent 这个大 ViewBuilder
+    /// 内再嵌 NavigationLink + contextMenu 条件分支把类型检查拖超时
+    /// （「unable to type-check this expression in reasonable time」）。
+    @ViewBuilder
+    private func storeRow(_ item: StoreItem) -> some View {
+        NavigationLink {
+            destination(for: item)
+        } label: {
+            hotCard(item)
+        }
+        .buttonStyle(.plain)
+        // 长按屏蔽/解除屏蔽：合成源条目详情走源应用页、
+        // 无 GitHub 详情页的屏蔽按钮，入口统一放这里，
+        // 保证屏蔽名单对源条目同样生效（推荐页不提供）。
+        .contextMenu {
+            hotContextMenu(for: item)
+        }
+    }
+
+    @ViewBuilder
+    private func hotContextMenu(for item: StoreItem) -> some View {
+        if viewModel.track == .hot {
+            if viewModel.blockedIDs.contains(item.id) {
+                Button {
+                    viewModel.unblockHotItem(item)
+                } label: {
+                    Label("解除屏蔽", systemImage: "eye")
+                }
+            } else {
+                Button(role: .destructive) {
+                    viewModel.blockHotItem(item)
+                } label: {
+                    Label("屏蔽，不再推荐", systemImage: "eye.slash")
+                }
+            }
+        }
+    }
+
     /// 热门分类筛选 chips：全部/工具/影音/游戏/系统/其他，下方一行分类 tips。
     /// 换一批进行中禁用切换，保证抽出的整批与选中类一致。
     private var hotCategoryChips: some View {
@@ -264,32 +302,7 @@ struct StoreView: View {
                         .padding(.top, 24)
                     }
                     ForEach(displayedItems) { item in
-                        NavigationLink {
-                            destination(for: item)
-                        } label: {
-                            hotCard(item)
-                        }
-                        .buttonStyle(.plain)
-                        // 长按屏蔽/解除屏蔽：合成源条目详情走源应用页、
-                        // 无 GitHub 详情页的屏蔽按钮，入口统一放这里，
-                        // 保证屏蔽名单对源条目同样生效（推荐页不提供）。
-                        .contextMenu {
-                            if viewModel.track == .hot {
-                                if viewModel.blockedIDs.contains(item.id) {
-                                    Button {
-                                        viewModel.unblockHotItem(item)
-                                    } label: {
-                                        Label("解除屏蔽", systemImage: "eye")
-                                    }
-                                } else {
-                                    Button(role: .destructive) {
-                                        viewModel.blockHotItem(item)
-                                    } label: {
-                                        Label("屏蔽，不再推荐", systemImage: "eye.slash")
-                                    }
-                                }
-                            }
-                        }
+                        storeRow(item)
                     }
                     if viewModel.track == .recommended && items.count > 10 {
                         if displayedItems.count < items.count {

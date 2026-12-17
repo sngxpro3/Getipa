@@ -78,9 +78,10 @@ struct DownloadsView: View {
         }
     }
 
-    var body: some View {
-        NavigationStack {
-            Group {
+    /// 列表主体（拆出 body，降低单表达式类型检查负担）。
+    @ViewBuilder
+    private var downloadsContent: some View {
+        Group {
                 if library.downloads.isEmpty && downloads.progressByURL.isEmpty {
                     ScrollView {
                         EmptyStateView(
@@ -141,7 +142,12 @@ struct DownloadsView: View {
                         }
                     }
                 }
-            }
+        }
+    }
+
+    var body: some View {
+        NavigationStack {
+            downloadsContent
             .background(Color(.systemGroupedBackground))
             .overlay(alignment: .bottom) { copiedPill }
             .navigationTitle("已下载")
@@ -345,33 +351,41 @@ struct DownloadsView: View {
         }
     }
 
+    /// 长按菜单三项的可复制文本（名称 / Bundle ID / 下载链接），
+    /// 在 ViewBuilder 外预先算好，避免菜单闭包内声明加重类型检查。
+    private func copyTexts(_ item: DownloadedItem)
+        -> (name: String, bundleID: String?, link: String) {
+        (name: displayTitle(item).trimmingCharacters(in: .whitespacesAndNewlines),
+         bundleID: bundleID(item),
+         link: item.downloadURL.trimmingCharacters(in: .whitespacesAndNewlines))
+    }
+
     /// 长按菜单：复制 App 名称 / Bundle ID / 下载链接。
     /// 无对应数据时该项禁用（Bundle ID 依赖 IPA 内部解析，
     /// 解析完成后自动可用；下载链接为空的旧记录同样禁用）。
     @ViewBuilder
     private func copyMenu(_ item: DownloadedItem) -> some View {
-        let name = displayTitle(item).trimmingCharacters(in: .whitespacesAndNewlines)
-        let link = item.downloadURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        let texts = copyTexts(item)
         Button {
-            copyToPasteboard(name, message: "已复制 App 名称")
+            copyToPasteboard(texts.name, message: "已复制 App 名称")
         } label: {
             Label("复制 App 名称", systemImage: "app.badge")
         }
-        .disabled(name.isEmpty)
+        .disabled(texts.name.isEmpty)
         Button {
-            if let bundleID = bundleID(item) {
+            if let bundleID = texts.bundleID {
                 copyToPasteboard(bundleID, message: "已复制 Bundle ID")
             }
         } label: {
             Label("复制 Bundle ID", systemImage: "number")
         }
-        .disabled(bundleID(item) == nil)
+        .disabled(texts.bundleID == nil)
         Button {
-            copyToPasteboard(link, message: "已复制下载链接")
+            copyToPasteboard(texts.link, message: "已复制下载链接")
         } label: {
             Label("复制下载链接", systemImage: "link")
         }
-        .disabled(link.isEmpty)
+        .disabled(texts.link.isEmpty)
     }
 
     /// 长按预览：紧凑的图标 + 名称 + Bundle ID/来源，不整行放大。

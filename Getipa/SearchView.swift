@@ -118,41 +118,53 @@ struct SearchView: View {
         var id: String { rawValue }
     }
 
+    /// 搜索框占位文案随分段切换（单独成属性，避免 body 内三元推断加重类型检查）。
+    private var searchPrompt: Text {
+        Text(segment == .external
+             ? "关键词、仓库链接或 owner/repo"
+             : "名称、Bundle ID 或仓库名")
+    }
+
+    /// 顶部分段选择器 + 对应说明条（拆出 body，降低单表达式类型检查负担）。
+    @ViewBuilder
+    private var segmentHeader: some View {
+        Picker("搜索范围", selection: $segment) {
+            ForEach(Segment.allCases) { option in
+                Text(option.rawValue).tag(option)
+            }
+        }
+        .pickerStyle(.segmented)
+        .padding(.horizontal)
+        .padding(.vertical, 10)
+
+        if segment == .external {
+            externalBanner
+        } else {
+            internalBanner
+        }
+    }
+
+    @ViewBuilder
+    private var segmentContent: some View {
+        if segment == .external {
+            externalContent
+        } else {
+            internalContent
+        }
+    }
+
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
-                Picker("搜索范围", selection: $segment) {
-                    ForEach(Segment.allCases) { option in
-                        Text(option.rawValue).tag(option)
-                    }
-                }
-                .pickerStyle(.segmented)
-                .padding(.horizontal)
-                .padding(.vertical, 10)
-
-                if segment == .external {
-                    externalBanner
-                } else {
-                    internalBanner
-                }
-
-                Group {
-                    if segment == .external {
-                        externalContent
-                    } else {
-                        internalContent
-                    }
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                segmentHeader
+                segmentContent
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
             .background(Color(.systemGroupedBackground))
             .toolbarBackground(.regularMaterial, for: .tabBar)
             .toolbarBackground(.visible, for: .tabBar)
             .navigationTitle("搜索")
-            .searchable(text: $viewModel.query,
-                        prompt: Text(segment == .external
-                            ? "关键词、仓库链接或 owner/repo"
-                            : "名称、Bundle ID 或仓库名"))
+            .searchable(text: $viewModel.query, prompt: searchPrompt)
             .onSubmit(of: .search) {
                 // 内部搜索输入即出结果，不联网；回车只对外部搜索生效。
                 if segment == .external {
@@ -352,8 +364,10 @@ struct SearchView: View {
     }
 
     private var internalContent: some View {
-        let query = viewModel.query.trimmingCharacters(in: .whitespacesAndNewlines)
-        let search = localSearchResults(query: query)
+        let query: String = viewModel.query
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let search: (results: [LocalSearchEntry], total: Int) =
+            localSearchResults(query: query)
         return Group {
             if query.isEmpty {
                 ScrollView {
@@ -380,27 +394,31 @@ struct SearchView: View {
                     .padding(.top, 60)
                 }
             } else {
-                List {
-                    Section {
-                        ForEach(search.results) { entry in
-                            localRow(entry)
-                                .listRowBackground(Color.clear)
-                                .listRowSeparator(.hidden)
-                                .listRowInsets(EdgeInsets(top: 5, leading: 16,
-                                                          bottom: 5, trailing: 16))
-                        }
-                    } header: {
-                        Text("本地结果（\(search.total)）")
-                    } footer: {
-                        if search.total > search.results.count {
-                            Text("结果较多，仅显示前 \(search.results.count) 条，请细化关键词。")
-                        }
-                    }
-                }
-                .listStyle(.plain)
-                .scrollContentBackground(.hidden)
+                localResultsList(results: search.results, total: search.total)
             }
         }
+    }
+
+    private func localResultsList(results: [LocalSearchEntry], total: Int) -> some View {
+        List {
+            Section {
+                ForEach(results) { entry in
+                    localRow(entry)
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
+                        .listRowInsets(EdgeInsets(top: 5, leading: 16,
+                                                  bottom: 5, trailing: 16))
+                }
+            } header: {
+                Text("本地结果（\(total)）")
+            } footer: {
+                if total > results.count {
+                    Text("结果较多，仅显示前 \(results.count) 条，请细化关键词。")
+                }
+            }
+        }
+        .listStyle(.plain)
+        .scrollContentBackground(.hidden)
     }
 
     private func localRow(_ entry: LocalSearchEntry) -> some View {
@@ -531,8 +549,8 @@ struct SearchView: View {
                     fallbackKey: app.name,
                     badges: [LocalBadge(text: Self.truncatedBadge(source.name),
                                         color: .teal)],
-                    searchFields: [app.name, app.bundleIdentifier, app.key,
-                                   app.developerName].compactMap { $0 },
+                    searchFields: ([app.name, app.bundleIdentifier, app.key,
+                                    app.developerName] as [String?]).compactMap { $0 },
                     destination: .source(source, app)
                 ))
                 for version in app.versions {
@@ -566,8 +584,8 @@ struct SearchView: View {
                         iconURL: item.avatarURL,
                         fallbackKey: item.repoFullName,
                         badges: badges,
-                        searchFields: [item.repoFullName, item.bundleIdentifier]
-                            .compactMap { $0 },
+                        searchFields: ([item.repoFullName, item.bundleIdentifier]
+                            as [String?]).compactMap { $0 },
                         destination: .none
                     ))
                 } else {
@@ -579,8 +597,8 @@ struct SearchView: View {
                         iconURL: item.avatarURL,
                         fallbackKey: item.repoFullName,
                         badges: [LocalBadge(text: "软件源已删除", color: .gray)] + badges,
-                        searchFields: [item.repoFullName, item.bundleIdentifier]
-                            .compactMap { $0 },
+                        searchFields: ([item.repoFullName, item.bundleIdentifier]
+                            as [String?]).compactMap { $0 },
                         destination: .none
                     ))
                 }
@@ -595,8 +613,9 @@ struct SearchView: View {
                     iconURL: item.avatarURL,
                     fallbackKey: item.repoFullName,
                     badges: badges,
-                    searchFields: [item.repo, item.repoFullName, item.owner,
-                                   item.bundleIdentifier].compactMap { $0 },
+                    searchFields: ([item.repo, item.repoFullName, item.owner,
+                                    item.bundleIdentifier] as [String?])
+                        .compactMap { $0 },
                     destination: .github(owner: item.owner, repo: item.repo,
                                           fullName: item.repoFullName)
                 ))
@@ -608,12 +627,14 @@ struct SearchView: View {
         //    IPA 解析到的真实应用名 / Bundle ID 一并纳入匹配。
         for item in library.downloads {
             let info = ipaInfoStore.info(for: item, fileURL: library.fileURL(for: item))
-            let fields = [item.assetName, item.fileName, item.repo, item.repoFullName,
-                          item.owner, info?.displayName, info?.bundleID]
-                .compactMap { $0 }
+            let fields: [String] = ([item.assetName, item.fileName, item.repo,
+                                     item.repoFullName, item.owner,
+                                     info?.displayName, info?.bundleID]
+                as [String?]).compactMap { $0 }
             let badge = LocalBadge(text: "已下载", color: .green)
             if library.isSourceDownloadRecord(item) {
-                let matchedID = entryIDByDownloadURL[item.downloadURL.lowercased()]
+                let matchedID: String? =
+                    entryIDByDownloadURL[item.downloadURL.lowercased()]
                     ?? entryIDsByAppName[item.repoFullName.lowercased()]
                         .flatMap { $0.count == 1 ? $0.first : nil }
                 if let matchedID {

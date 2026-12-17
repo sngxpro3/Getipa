@@ -413,10 +413,12 @@ struct FeaturedSource: Codable, Hashable, Identifiable {
         url = Self.trimmed(try container.decodeIfPresent(String.self, forKey: .url)) ?? ""
         note = Self.trimmed(try container.decodeIfPresent(String.self, forKey: .note))
         category = Self.trimmed(try container.decodeIfPresent(String.self, forKey: .category))
-        if let count = try? container.decodeIfPresent(Int.self, forKey: .appCount) {
+        // decodeIfPresent 返回 Int?，try? 再包一层成 Int??；
+        // 用 ?? nil 压平，避免双重可选让类型推断绕弯。
+        if let count = (try? container.decodeIfPresent(Int.self, forKey: .appCount)) ?? nil {
             appCount = count
-        } else if let text = try? container.decodeIfPresent(String.self, forKey: .appCount) {
-            appCount = text.flatMap { Int($0.filter { $0.isNumber }) }
+        } else if let text = (try? container.decodeIfPresent(String.self, forKey: .appCount)) ?? nil {
+            appCount = Int(text.filter { $0.isNumber })
         } else {
             appCount = nil
         }
@@ -529,7 +531,9 @@ enum GitHubReleaseLink {
 
     private static func isValidName(_ name: String) -> Bool {
         guard !name.isEmpty, name != ".", name != ".." else { return false }
-        return name.allSatisfy { $0.isLetter || $0.isNumber || "-_.".contains($0) }
+        return name.allSatisfy {
+            $0.isLetter || $0.isNumber || $0 == "-" || $0 == "_" || $0 == "."
+        }
     }
 }
 

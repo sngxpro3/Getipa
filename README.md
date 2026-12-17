@@ -1,5 +1,9 @@
 # Getipa
 
+> 📢 **欢迎加入少年歌行 Telegram 频道：[@sngxpost](https://t.me/sngxpost)**
+>
+> 频道持续更新 iOS 开源项目、IPA 分享、工具资讯与教程，Getipa 的新版本也会第一时间在频道发布。点上方链接即可一键加入，欢迎来玩！
+
 轻量版 IPA 商店客户端（iOS）：商店化浏览 GitHub Release 中带 IPA 的开源项目，支持本地下载，并可一键转入 LCSign 完成签名与安装。
 
 当前版本：**v1.3.1 (14)**。版本号在 Git tag、Xcode 工程（`MARKETING_VERSION`）、`Info.plist` 与 App 内「设置」页四处保持一致。

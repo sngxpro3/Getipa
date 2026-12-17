@@ -432,23 +432,10 @@ struct DetailView: View {
 
     // MARK: - 项目分享
 
-    /// 分享文本：项目名、推荐语（无则简介）、最新版本与 GitHub 链接。
+    /// 分享文本（纯净分享）：只保留 App 名+版本+仓库地址，
+    /// 不带推荐语/简介等附加信息，方便转发编辑。
     private var shareText: String {
-        var lines = ["\(item.repo.name)（\(item.repo.fullName)）"]
-        if let note = item.recommendationNote, !note.isEmpty {
-            lines.append("少年歌行pro推荐：\(Self.truncated(note))")
-        } else if let description = item.repo.description, !description.isEmpty {
-            lines.append(Self.truncated(description))
-        }
-        lines.append("最新版本：\(item.release.tagName)")
-        lines.append("GitHub：\(item.repo.htmlURL)")
-        lines.append("用 Getipa 可下载 IPA 并一键转入 LCSign 签名安装。")
-        return lines.joined(separator: "\n")
-    }
-
-    private static func truncated(_ text: String, limit: Int = 200) -> String {
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed.count > limit ? String(trimmed.prefix(limit)) + "…" : trimmed
+        "\(item.repo.name) \(item.release.tagName)\nGitHub：\(item.repo.htmlURL)"
     }
 
     /// 说明粗略行数（按换行统计），决定是否需要折叠按钮。

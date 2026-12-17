@@ -87,7 +87,7 @@ struct SourcesView: View {
     @ObservedObject private var store = SourceStore.shared
     @State private var segment: Segment
     @State private var showingAddSheet = false
-    /// 预置源 / 推荐源一键添加：打开添加页并自动解析该地址（走预览与信任流程）。
+    /// 预置源 / 推送源一键添加：打开添加页并自动解析该地址（走预览与信任流程）。
     @State private var addSheetURL: String?
     @State private var pendingDelete: SoftwareSource?
     @State private var refreshingIDs: Set<String> = []
@@ -167,7 +167,7 @@ struct SourcesView: View {
             } label: { EmptyView() }
             .hidden()
         )
-        .alert("无法打开推荐源", isPresented: Binding(
+        .alert("无法打开推送源", isPresented: Binding(
             get: { featuredError != nil },
             set: { if !$0 { featuredError = nil } }
         )) {
@@ -176,13 +176,17 @@ struct SourcesView: View {
             Text(featuredError ?? "")
         }
         .toolbar {
-            ToolbarItem(placement: .navigationBarTrailing) {
-                Button {
-                    showingAddSheet = true
-                } label: {
-                    Image(systemName: "plus")
+            // 精选源页不显示添加按钮，只能从给定源点添加；
+            // 自定义源页保留右上角 + 添加入口。
+            if segment == .custom {
+                ToolbarItem(placement: .navigationBarTrailing) {
+                    Button {
+                        showingAddSheet = true
+                    } label: {
+                        Image(systemName: "plus")
+                    }
+                    .accessibilityLabel("添加软件源")
                 }
-                .accessibilityLabel("添加软件源")
             }
         }
         .sheet(isPresented: $showingAddSheet) {
@@ -302,7 +306,7 @@ struct SourcesView: View {
 
     // MARK: 精选源分支（v1.3.2）
 
-    /// 少年歌行精选源：远程推送源金卡 + 预置 AltGallery 一键添加卡。
+    /// 少年歌行精选源：预置 AltGallery 一键添加卡在上，远程推送源金卡在下。
     private var featuredList: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
@@ -312,8 +316,14 @@ struct SourcesView: View {
                     message: "少年歌行pro 精选推荐的整源，点开看全部应用，一键添加为我的源。添加前仍会解析预览并做信任确认，只添加可信来源。",
                     colors: [.orange, .yellow]
                 )
+                Text("添加后的源在自定义源页面中统一使用，本精选源页面仅作为快捷安装通道。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Text("预设源 · 一键添加")
+                    .font(.headline)
+                presetCards
                 HStack(spacing: 8) {
-                    Text("推荐源")
+                    Text("推送源")
                         .font(.headline)
                     Spacer(minLength: 0)
                     if isLoadingFeatured {
@@ -321,9 +331,6 @@ struct SourcesView: View {
                     }
                 }
                 featuredCards
-                Text("预设源 · 一键添加")
-                    .font(.headline)
-                presetCards
                 Text("预置源为第三方聚合源，添加前会先解析预览，确认后再加入。")
                     .font(.caption)
                     .foregroundStyle(.secondary)
@@ -342,7 +349,7 @@ struct SourcesView: View {
     private var featuredCards: some View {
         if featuredSources.isEmpty {
             if featuredLoaded {
-                Label("暂无推送源，敬请期待。可先添加下方预设源。",
+                Label("暂无推送源，敬请期待。可先添加上方预设源。",
                       systemImage: "sparkles")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
@@ -354,7 +361,7 @@ struct SourcesView: View {
             } else {
                 HStack(spacing: 8) {
                     ProgressView().controlSize(.small)
-                    Text("正在加载推荐源…")
+                    Text("正在加载推送源…")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                 }
@@ -521,7 +528,7 @@ struct SourcesView: View {
     }
 }
 
-// MARK: - 推荐源金卡（A 黑金闪卡，v1.3.2）
+// MARK: - 推送源金卡（A 黑金闪卡，v1.3.2）
 
 /// 金卡点开后的导航载荷：临时源对象 + 推送文案，复用现有源详情页。
 private struct FeaturedDetailItem: Hashable, Identifiable {
@@ -665,11 +672,11 @@ private struct GoldSourceCard: View {
         }
     }
 
-    /// 头部徽章行：推荐源金标 + 应用数 / 分类胶囊
+    /// 头部徽章行：推送源金标 + 应用数 / 分类胶囊
     /// （拆出 header，降低单表达式类型检查负担）。
     private var badgeRow: some View {
         HStack(spacing: 6) {
-            Text("★ 推荐源")
+            Text("★ 推送源")
                 .font(.caption2.weight(.bold))
                 .foregroundStyle(Self.darkText)
                 .padding(.horizontal, 8)
@@ -1994,12 +2001,17 @@ struct SourceAppDetailView: View {
         }
     }
 
-    /// 工具栏分享文案：有版本分享最新版，无版本分享源地址。
+    /// 工具栏分享文案（纯净分享）：有版本分享最新版；
+    /// 无版本时网页嗅探型分享发布页本身，其他只分享 App 名称，
+    /// 不带来源订阅信息。
     private var shareTextForLatest: String {
         if let latest = app.latestVersion {
             return shareText(latest)
         }
-        return "\(app.name)\n软件源：\(source.url)"
+        if source.kind == .web {
+            return "\(app.name)\n发布页：\(source.url)"
+        }
+        return app.name
     }
 
     /// 分享目标：GitHub 直链 → 仓库地址；网页嗅探型源 → 发布页
@@ -2009,14 +2021,9 @@ struct SourceAppDetailView: View {
             sourceKind: source.kind,
             sourceURL: source.url,
             downloadURL: version.downloadURL)
-        var lines = [
-            "\(app.name) \(version.displayVersion)",
-            "\(target.label)：\(target.urlString)",
-        ]
-        if target.urlString != source.url {
-            lines.append("来源：\(source.name)（\(source.url)）")
-        }
-        return lines.joined(separator: "\n")
+        // 纯净分享：只保留 App 名+版本+目标地址，不带来源订阅信息，
+        // 方便一键分享到 Muse 用 bot 发频道时直接编辑。
+        return "\(app.name) \(version.displayVersion)\n\(target.label)：\(target.urlString)"
     }
 
     // MARK: 动作

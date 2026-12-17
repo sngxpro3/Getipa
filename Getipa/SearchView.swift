@@ -109,6 +109,9 @@ struct SearchView: View {
     /// 已下载 IPA 的真实应用名 / Bundle ID（后台解析，解析到后自动纳入匹配）。
     @StateObject private var ipaInfoStore = IPAInfoStore()
     @State private var showClearHistoryConfirm = false
+    @State private var showClearInternalHistoryConfirm = false
+    /// 内部搜索历史（与外部搜索历史独立文件、独立管理，逻辑一致）。
+    @StateObject private var internalHistory = InternalSearchHistoryStore()
     /// 顶部分段：外部搜索（默认，GitHub）/ 内部搜索（只查本机）。
     @State private var segment: Segment = .external
 
@@ -166,9 +169,15 @@ struct SearchView: View {
             .navigationTitle("搜索")
             .searchable(text: $viewModel.query, prompt: searchPrompt)
             .onSubmit(of: .search) {
-                // 内部搜索输入即出结果，不联网；回车只对外部搜索生效。
                 if segment == .external {
                     Task { await viewModel.search() }
+                } else {
+                    // 内部搜索回车：把当前结果整体记入内部搜索历史
+                    //（与外部搜索成功后记历史同一逻辑）。
+                    let query = viewModel.query
+                        .trimmingCharacters(in: .whitespacesAndNewlines)
+                    let found = localSearchResults(query: query).results
+                    internalHistory.record(found.map(LocalHistoryEntry.init))
                 }
             }
             .onChange(of: viewModel.query) { newValue in
@@ -192,6 +201,16 @@ struct SearchView: View {
                 Button("取消", role: .cancel) {}
             } message: {
                 Text("共 \(viewModel.history.count) 条记录，清空后无法恢复。")
+            }
+            .confirmationDialog("清空全部内部搜索历史？",
+                                isPresented: $showClearInternalHistoryConfirm,
+                                titleVisibility: .visible) {
+                Button("清空所有历史", role: .destructive) {
+                    internalHistory.clear()
+                }
+                Button("取消", role: .cancel) {}
+            } message: {
+                Text("共 \(internalHistory.entries.count) 条记录，清空后无法恢复。")
             }
             .alert("提示", isPresented: Binding(
                 get: { viewModel.errorMessage != nil },
@@ -369,7 +388,9 @@ struct SearchView: View {
         let search: (results: [LocalSearchEntry], total: Int) =
             localSearchResults(query: query)
         return Group {
-            if query.isEmpty {
+            if query.isEmpty && !internalHistory.entries.isEmpty {
+                internalHistoryList
+            } else if query.isEmpty {
                 ScrollView {
                     EmptyStateView(
                         icon: "internaldrive",
@@ -456,6 +477,10 @@ struct SearchView: View {
                 .fill(Color(.secondarySystemGroupedBackground))
         )
         .contentShape(Rectangle())
+        .simultaneousGesture(TapGesture().onEnded {
+            // 点开条目即记入内部搜索历史（置顶去重，与外部一致）。
+            internalHistory.record([LocalHistoryEntry(entry)])
+        })
         .background(localDestinationLink(entry))
     }
 
@@ -485,6 +510,96 @@ struct SearchView: View {
             .opacity(0)
         case .none:
             EmptyView()
+        }
+    }
+
+    /// 内部搜索历史：与外部搜索历史同一管理逻辑——卡片列表、
+    /// 长按/左划删单条、清空全部（带确认）、去重置顶、上限 100。
+    /// 历史条目按当前本机数据重新解析跳转目标，源已删则不可点。
+    private var internalHistoryList: some View {
+        List {
+            Section {
+                ForEach(internalHistory.entries) { record in
+                    localRow(entry(from: record))
+                        .contextMenu {
+                            Button(role: .destructive) {
+                                internalHistory.remove(record)
+                            } label: {
+                                Label("清除本条记录", systemImage: "trash")
+                            }
+                        }
+                        .swipeActions(edge: .trailing) {
+                            Button(role: .destructive) {
+                                internalHistory.remove(record)
+                            } label: {
+                                Label("删除", systemImage: "trash")
+                            }
+                        }
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
+                        .listRowInsets(EdgeInsets(top: 5, leading: 16,
+                                                  bottom: 5, trailing: 16))
+                }
+            } header: {
+                HStack {
+                    Text("搜索历史（\(internalHistory.entries.count)）")
+                    Spacer()
+                    Button("清空所有历史", role: .destructive) {
+                        showClearInternalHistoryConfirm = true
+                    }
+                    .font(.caption.weight(.semibold))
+                    .textCase(nil)
+                }
+            }
+        }
+        .listStyle(.plain)
+        .scrollContentBackground(.hidden)
+    }
+
+    /// 历史快照 → 可展示/可跳转条目（徽章颜色按文案还原）。
+    private func entry(from record: LocalHistoryEntry) -> LocalSearchEntry {
+        let destination: LocalDestination
+        switch record.destKind {
+        case "source":
+            if let sourceURL = record.sourceURL, let appKey = record.appKey,
+               let source = sourceStore.source(url: sourceURL),
+               let app = sourceStore.app(sourceURL: sourceURL, key: appKey) {
+                destination = .source(source, app)
+            } else {
+                destination = .none
+            }
+        case "github":
+            if let owner = record.owner, let repo = record.repo {
+                destination = .github(owner: owner, repo: repo,
+                                      fullName: record.fullName
+                                          ?? "\(owner)/\(repo)")
+            } else {
+                destination = .none
+            }
+        default:
+            destination = .none
+        }
+        return LocalSearchEntry(
+            id: record.id,
+            title: record.title,
+            subtitle: record.subtitle,
+            iconURL: record.iconURL,
+            fallbackKey: record.fallbackKey,
+            badges: record.badgeTexts.map {
+                LocalBadge(text: $0, color: Self.badgeColor($0))
+            },
+            searchFields: [],
+            destination: destination
+        )
+    }
+
+    private static func badgeColor(_ text: String) -> Color {
+        switch text {
+        case "已下载": return .green
+        case "收藏": return .pink
+        case "监控": return .indigo
+        case "已暂停", "软件源已删除": return .gray
+        default: return .teal
         }
     }
 
@@ -755,5 +870,121 @@ private struct LocalSearchEntry: Identifiable {
     var hasDestination: Bool {
         if case .none = destination { return false }
         return true
+    }
+}
+
+// MARK: - 内部搜索历史（v1.3.3）
+
+/// 内部搜索历史快照：只存可编码字段，跳转目标打开时按本机数据还原。
+/// 新字段一律可选，旧文件缺字段也能解码。
+private struct LocalHistoryEntry: Codable, Identifiable {
+    var id: String
+    var title: String
+    var subtitle: String?
+    var iconURL: String?
+    var fallbackKey: String
+    var badgeTexts: [String]
+    var destKind: String
+    var sourceURL: String?
+    var appKey: String?
+    var owner: String?
+    var repo: String?
+    var fullName: String?
+
+    init(_ entry: LocalSearchEntry) {
+        id = entry.id
+        title = entry.title
+        subtitle = entry.subtitle
+        iconURL = entry.iconURL
+        fallbackKey = entry.fallbackKey
+        badgeTexts = entry.badges.map { $0.text }
+        switch entry.destination {
+        case .source(let source, let app):
+            destKind = "source"
+            sourceURL = source.url
+            appKey = app.key
+        case .github(let owner, let repo, let fullName):
+            destKind = "github"
+            self.owner = owner
+            self.repo = repo
+            self.fullName = fullName
+        case .none:
+            destKind = "none"
+        }
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case id, title, subtitle, iconURL, fallbackKey, badgeTexts
+        case destKind, sourceURL, appKey, owner, repo, fullName
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(String.self, forKey: .id)
+        title = try container.decode(String.self, forKey: .title)
+        subtitle = try container.decodeIfPresent(String.self, forKey: .subtitle)
+        iconURL = try container.decodeIfPresent(String.self, forKey: .iconURL)
+        fallbackKey = try container.decodeIfPresent(String.self,
+                                                    forKey: .fallbackKey)
+            ?? title
+        badgeTexts = try container.decodeIfPresent([String].self,
+                                                   forKey: .badgeTexts) ?? []
+        destKind = try container.decodeIfPresent(String.self,
+                                                 forKey: .destKind) ?? "none"
+        sourceURL = try container.decodeIfPresent(String.self, forKey: .sourceURL)
+        appKey = try container.decodeIfPresent(String.self, forKey: .appKey)
+        owner = try container.decodeIfPresent(String.self, forKey: .owner)
+        repo = try container.decodeIfPresent(String.self, forKey: .repo)
+        fullName = try container.decodeIfPresent(String.self, forKey: .fullName)
+    }
+}
+
+/// 内部搜索历史存储：与外部搜索历史完全独立（独立文件），
+/// 管理逻辑一致——新记录整体置顶、同项目去重、上限 100、
+/// 删单条、清空全部。
+@MainActor
+private final class InternalSearchHistoryStore: ObservableObject {
+    @Published private(set) var entries: [LocalHistoryEntry] = []
+
+    private static let limit = 100
+    private static let fileName = "internal-search-history.json"
+
+    init() {
+        entries = Self.load()
+    }
+
+    func record(_ items: [LocalHistoryEntry]) {
+        guard !items.isEmpty else { return }
+        let newIDs = Set(items.map { $0.id })
+        entries = Array((items + entries.filter { !newIDs.contains($0.id) })
+            .prefix(Self.limit))
+        persist()
+    }
+
+    func remove(_ item: LocalHistoryEntry) {
+        entries.removeAll { $0.id == item.id }
+        persist()
+    }
+
+    func clear() {
+        entries = []
+        persist()
+    }
+
+    private static var fileURL: URL {
+        LibraryStore.documentsDirectory.appendingPathComponent(fileName)
+    }
+
+    private static func load() -> [LocalHistoryEntry] {
+        guard let data = try? Data(contentsOf: fileURL) else { return [] }
+        return (try? JSONDecoder().decode([LocalHistoryEntry].self,
+                                          from: data)) ?? []
+    }
+
+    private func persist() {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        guard let data = try? encoder.encode(entries) else { return }
+        try? data.write(to: Self.fileURL, options: .atomic)
     }
 }

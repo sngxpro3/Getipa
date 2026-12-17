@@ -1,5 +1,6 @@
 import SwiftUI
 import UIKit
+import UserNotifications
 import UniformTypeIdentifiers
 
 struct SettingsView: View {
@@ -17,6 +18,10 @@ struct SettingsView: View {
     @State private var speedResults: [MirrorSpeedResult] = []
     @State private var isSpeedTesting = false
     @State private var speedTestTask: Task<Void, Never>?
+    // 通知权限 / 后台刷新状态（进页面与回前台时刷新）
+    @State private var notificationStatus: UNAuthorizationStatus?
+    @State private var backgroundRefreshStatus: UIBackgroundRefreshStatus = .available
+    @Environment(\.scenePhase) private var scenePhase
 
     static var versionText: String {
         let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.3.1"
@@ -24,38 +29,78 @@ struct SettingsView: View {
         return "v\(version) (\(build))"
     }
 
-    var body: some View {
-        NavigationStack {
-            Form {
-                Section("GitHub Token（可选）") {
-                    if settings.hasToken {
-                        Label("已设置 Token，API 额度为每小时 5000 次", systemImage: "checkmark.shield.fill")
-                            .foregroundStyle(.green)
-                        Button("删除 Token", role: .destructive) {
-                            settings.deleteToken()
-                            message = "Token 已删除。"
+    @ViewBuilder private var updateAndReminderSections: some View {
+                Section("更新监控") {
+                    Picker("默认发布通道", selection: $settings.defaultChannel) {
+                        ForEach(ReleaseChannel.allCases) { channel in
+                            Text(channel.displayName).tag(channel)
                         }
-                    } else {
-                        Text("未登录时 GitHub API 每小时只有 60 次，商店筛选和更新检查容易受限。填入你自己的 GitHub Token（只需公开仓库只读权限）可提高到每小时 5000 次。Token 只存在本机钥匙串，不会上传。")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                        SecureField("粘贴 GitHub Token", text: $tokenInput)
-                            .textInputAutocapitalization(.never)
-                            .autocorrectionDisabled()
-                        Button("保存 Token") {
-                            settings.saveToken(tokenInput)
-                            tokenInput = ""
-                            message = settings.hasToken ? "Token 已保存到钥匙串。" : "Token 为空，未保存。"
-                        }
-                        .disabled(tokenInput.trimmingCharacters(in: .whitespaces).isEmpty)
                     }
-                    NavigationLink {
-                        TokenTutorialView()
+                    Text("新收藏/下载项目默认跟随此通道检查更新：稳定只认正式版，Beta 含 alpha/beta/rc，Nightly 含开发构建。每个项目可在「更新」页长按单独切换通道。")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Button {
+                        Task { await library.checkForUpdates() }
                     } label: {
-                        Label("点击查看教程", systemImage: "book.pages")
+                        if library.isCheckingUpdates {
+                            HStack {
+                                ProgressView().controlSize(.small)
+                                Text("正在检查…")
+                            }
+                        } else {
+                            Text("立即检查全部更新")
+                        }
+                    }
+                    .disabled(library.isCheckingUpdates)
+                    if let last = library.lastCheckMessage {
+                        Text(last).font(.caption).foregroundStyle(.secondary)
                     }
                 }
 
+                Section("提醒") {
+                    Toggle("下载完成提醒", isOn: $settings.downloadCompleteAlertEnabled)
+                        .onChange(of: settings.downloadCompleteAlertEnabled) { enabled in
+                            if enabled {
+                                NotificationManager.requestAuthorizationIfNeeded()
+                            }
+                        }
+                    Text("开启后，下载完成时发本地通知，App 在前台时弹窗提醒；关闭后下载完成不打扰，可在「已下载」查看。通知权限未授权时只保留前台弹窗，不会反复请求权限。")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    HStack {
+                        Label("通知权限", systemImage: "bell.badge")
+                        Spacer()
+                        Text(notificationStatusText)
+                            .foregroundStyle(notificationStatusColor)
+                    }
+                    HStack {
+                        Label("后台刷新", systemImage: "arrow.triangle.2.circlepath")
+                        Spacer()
+                        Text(backgroundRefreshStatusText)
+                            .foregroundStyle(backgroundRefreshStatusColor)
+                    }
+                    Text("后台刷新可用时，Getipa 才能在后台定期检查监控项目的更新并推送通知；若显示已关闭/受限，请到系统「设置 → 通用 → 后台 App 刷新」中开启（低电量模式下也会受限）。")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Button {
+                        sendTestNotification()
+                    } label: {
+                        Label("发送测试通知", systemImage: "paperplane")
+                    }
+                    if notificationStatus == .denied {
+                        Button {
+                            if let url = URL(string: UIApplication.openSettingsURLString) {
+                                UIApplication.shared.open(url)
+                            }
+                        } label: {
+                            Label("通知已被拒绝，前往系统设置开启", systemImage: "gearshape")
+                        }
+                    }
+                }
+
+    }
+
+    @ViewBuilder private var mirrorSection: some View {
                 Section("下载镜像") {
                     Toggle("启用下载镜像", isOn: $settings.mirrorEnabled)
                     if settings.mirrorEnabled {
@@ -151,11 +196,117 @@ struct SettingsView: View {
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
+    }
+
+    @ViewBuilder private var followSection: some View {
+                Section("关注与来源") {
+                    VStack(spacing: 10) {
+                        Text("扫码关注公众号")
+                            .font(.subheadline.weight(.semibold))
+                        Image("WeChatQR")
+                            .resizable()
+                            .scaledToFit()
+                            .frame(width: 200)
+                            .background(Color.white)
+                            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                            .contextMenu {
+                                Button {
+                                    saveQRCodeToPhotos()
+                                } label: {
+                                    Label("保存到相册", systemImage: "square.and.arrow.down")
+                                }
+                            }
+                        Text("长按二维码可保存到相册，再到微信扫一扫识别关注「少年歌行 Pro」。")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .multilineTextAlignment(.center)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 6)
+                    Button {
+                        openTelegramChannel()
+                    } label: {
+                        HStack(spacing: 12) {
+                            Image(systemName: "paperplane.fill")
+                                .font(.title3)
+                                .foregroundStyle(.white)
+                                .frame(width: 44, height: 44)
+                                .background(Circle().fill(Color(red: 0.15, green: 0.65, blue: 0.95)))
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("少年歌行频道")
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(.primary)
+                                Text("Telegram 频道 @sngxpost · 新 IPA 与更新第一时间发布")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                    .multilineTextAlignment(.leading)
+                            }
+                            Spacer()
+                            Text("一键关注")
+                                .font(.caption.weight(.semibold))
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 5)
+                                .background(Color(red: 0.15, green: 0.65, blue: 0.95).opacity(0.15),
+                                            in: Capsule())
+                                .foregroundStyle(Color(red: 0.1, green: 0.55, blue: 0.85))
+                        }
+                        .padding(.vertical, 4)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    Link(destination: URL(string: "https://github.com/sngxpro3/Getipa")!) {
+                        HStack {
+                            Label("GitHub 仓库", systemImage: "chevron.left.forwardslash.chevron.right")
+                            Spacer()
+                            Text("sngxpro3/Getipa")
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                            Image(systemName: "arrow.up.right.square")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                }
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("GitHub Token（可选）") {
+                    if settings.hasToken {
+                        Label("已设置 Token，API 额度为每小时 5000 次", systemImage: "checkmark.shield.fill")
+                            .foregroundStyle(.green)
+                        Button("删除 Token", role: .destructive) {
+                            settings.deleteToken()
+                            message = "Token 已删除。"
+                        }
+                    } else {
+                        Text("未登录时 GitHub API 每小时只有 60 次，商店筛选和更新检查容易受限。填入你自己的 GitHub Token（只需公开仓库只读权限）可提高到每小时 5000 次。Token 只存在本机钥匙串，不会上传。")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        SecureField("粘贴 GitHub Token", text: $tokenInput)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                        Button("保存 Token") {
+                            settings.saveToken(tokenInput)
+                            tokenInput = ""
+                            message = settings.hasToken ? "Token 已保存到钥匙串。" : "Token 为空，未保存。"
+                        }
+                        .disabled(tokenInput.trimmingCharacters(in: .whitespaces).isEmpty)
+                    }
+                    NavigationLink {
+                        TokenTutorialView()
+                    } label: {
+                        Label("点击查看教程", systemImage: "book.pages")
+                    }
+                }
+
+                mirrorSection
 
                 Section("热门精选") {
                     Stepper("每页显示条数：\(settings.hotPageSize) 条",
                             value: $settings.hotPageSize, in: 3...10)
-                    Text("商店「热门精选」每批随机展示的项目数，3~10 条可选，默认 3 条。改完回商店即按新条数展示，点「换一批」随机换一组。看过的项目 10 小时内不重复出现，之后可再次被推荐。")
+                    Text("商店「热门精选」每批随机展示的项目数，3~10 条可选，默认 3 条。改完回商店即按新条数展示，点「换一批」随机换一组。一轮内看过的项目不重复出现，整池看完后自动开始新一轮。候选池含 AltGallery 精选源应用。")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                     NavigationLink {
@@ -168,40 +319,7 @@ struct SettingsView: View {
                         .foregroundStyle(.secondary)
                 }
 
-                Section("更新监控") {
-                    Toggle("包含预发布版本", isOn: $settings.includePrerelease)
-                    Text("开启后，商店筛选与更新检查会把 Pre-release 也算作最新版本；关闭时只认正式 Release。")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                    Button {
-                        Task { await library.checkForUpdates() }
-                    } label: {
-                        if library.isCheckingUpdates {
-                            HStack {
-                                ProgressView().controlSize(.small)
-                                Text("正在检查…")
-                            }
-                        } else {
-                            Text("立即检查全部更新")
-                        }
-                    }
-                    .disabled(library.isCheckingUpdates)
-                    if let last = library.lastCheckMessage {
-                        Text(last).font(.caption).foregroundStyle(.secondary)
-                    }
-                }
-
-                Section("提醒") {
-                    Toggle("下载完成提醒", isOn: $settings.downloadCompleteAlertEnabled)
-                        .onChange(of: settings.downloadCompleteAlertEnabled) { enabled in
-                            if enabled {
-                                NotificationManager.requestAuthorizationIfNeeded()
-                            }
-                        }
-                    Text("开启后，下载完成时发本地通知，App 在前台时弹窗提醒；关闭后下载完成不打扰，可在「已下载」查看。通知权限未授权时只保留前台弹窗，不会反复请求权限。")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
+                updateAndReminderSections
 
                 Section("存储") {
                     HStack {
@@ -280,43 +398,7 @@ struct SettingsView: View {
                         .foregroundStyle(.secondary)
                 }
 
-                Section("关注与来源") {
-                    VStack(spacing: 10) {
-                        Text("扫码关注公众号")
-                            .font(.subheadline.weight(.semibold))
-                        Image("WeChatQR")
-                            .resizable()
-                            .scaledToFit()
-                            .frame(width: 200)
-                            .background(Color.white)
-                            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-                            .contextMenu {
-                                Button {
-                                    saveQRCodeToPhotos()
-                                } label: {
-                                    Label("保存到相册", systemImage: "square.and.arrow.down")
-                                }
-                            }
-                        Text("长按二维码可保存到相册，再到微信扫一扫识别关注「少年歌行 Pro」。")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .multilineTextAlignment(.center)
-                    }
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 6)
-                    Link(destination: URL(string: "https://github.com/sngxpro3/Getipa")!) {
-                        HStack {
-                            Label("GitHub 仓库", systemImage: "chevron.left.forwardslash.chevron.right")
-                            Spacer()
-                            Text("sngxpro3/Getipa")
-                                .font(.subheadline)
-                                .foregroundStyle(.secondary)
-                            Image(systemName: "arrow.up.right.square")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-                }
+                followSection
 
                 Section {
                     VStack(spacing: 4) {
@@ -331,6 +413,10 @@ struct SettingsView: View {
                 }
             }
             .navigationTitle("设置")
+            .onAppear { refreshNotificationAndBackgroundStatus() }
+            .onChange(of: scenePhase) { phase in
+                if phase == .active { refreshNotificationAndBackgroundStatus() }
+            }
             .alert("清空全部本地下载？", isPresented: $showClearConfirm) {
                 TextField("请输入：确认清空", text: $clearConfirmInput)
                     .textInputAutocapitalization(.never)
@@ -508,6 +594,117 @@ struct SettingsView: View {
         settings.mirrorPrefix = prefix
         settings.mirrorEnabled = true
         message = "已填入并开启镜像：\(prefix)"
+    }
+
+    // MARK: - TG 频道 / 通知状态与测试
+
+    /// 一键跳转 TG 频道：优先 tg:// 深链直达 Telegram App，
+    /// 打不开（未装 TG 等）降级 https://t.me 网页。
+    /// 用 open 的完成回调判断成败，不依赖 canOpenURL，
+    /// 因此即使 Info.plist 未声明 tg scheme 也能直达；
+    /// 仍建议在 LSApplicationQueriesSchemes 中补上 tg 以便日后 canOpenURL 预检。
+    private func openTelegramChannel() {
+        let appURL = URL(string: "tg://resolve?domain=sngxpost")!
+        let webURL = URL(string: "https://t.me/sngxpost")!
+        UIApplication.shared.open(appURL, options: [:]) { success in
+            if !success {
+                UIApplication.shared.open(webURL)
+            }
+        }
+    }
+
+    private var notificationStatusText: String {
+        guard let notificationStatus else { return "读取中…" }
+        switch notificationStatus {
+        case .authorized: return "已授权"
+        case .denied: return "未授权（已拒绝）"
+        case .notDetermined: return "未决定"
+        case .provisional: return "已授权（临时/静默）"
+        case .ephemeral: return "已授权（临时）"
+        @unknown default: return "未知"
+        }
+    }
+
+    private var notificationStatusColor: Color {
+        switch notificationStatus {
+        case .authorized, .provisional, .ephemeral: return .green
+        case .denied: return .red
+        default: return .secondary
+        }
+    }
+
+    private var backgroundRefreshStatusText: String {
+        switch backgroundRefreshStatus {
+        case .available: return "可用"
+        case .denied: return "已关闭"
+        case .restricted: return "受限"
+        @unknown default: return "未知"
+        }
+    }
+
+    private var backgroundRefreshStatusColor: Color {
+        backgroundRefreshStatus == .available ? .green : .orange
+    }
+
+    @MainActor
+    private func refreshNotificationAndBackgroundStatus() {
+        backgroundRefreshStatus = UIApplication.shared.backgroundRefreshStatus
+        UNUserNotificationCenter.current().getNotificationSettings { settings in
+            Task { @MainActor in
+                notificationStatus = settings.authorizationStatus
+            }
+        }
+    }
+
+    /// 测试通知：未决定先请求权限，授权后延迟 2 秒发一条本地通知
+    /// （留出切到后台/锁屏的时间，前台是否横幅取决于系统呈现设置）；
+    /// 已拒绝则提示去系统设置开启，不反复弹窗请求。
+    @MainActor
+    private func sendTestNotification() {
+        let center = UNUserNotificationCenter.current()
+        center.getNotificationSettings { settings in
+            Task { @MainActor in
+                notificationStatus = settings.authorizationStatus
+                switch settings.authorizationStatus {
+                case .notDetermined:
+                    center.requestAuthorization(options: [.alert, .sound, .badge]) { granted, _ in
+                        Task { @MainActor in
+                            refreshNotificationAndBackgroundStatus()
+                            if granted {
+                                scheduleTestNotification()
+                            } else {
+                                message = "通知权限未授予，测试通知未发送。可在系统「设置 → 通知 → Getipa」中开启后重试。"
+                            }
+                        }
+                    }
+                case .authorized, .provisional, .ephemeral:
+                    scheduleTestNotification()
+                case .denied:
+                    message = "通知权限已被拒绝，测试通知无法发送。请点下方按钮前往系统设置开启通知后重试。"
+                @unknown default:
+                    message = "通知权限状态未知，测试通知未发送。"
+                }
+            }
+        }
+    }
+
+    @MainActor
+    private func scheduleTestNotification() {
+        let content = UNMutableNotificationContent()
+        content.title = "Getipa 测试通知"
+        content.body = "通知功能正常：监控项目有新版、下载完成时都会这样提醒你。"
+        content.sound = .default
+        let request = UNNotificationRequest(
+            identifier: "test-\(Date().timeIntervalSince1970)",
+            content: content,
+            trigger: UNTimeIntervalNotificationTrigger(timeInterval: 2, repeats: false))
+        UNUserNotificationCenter.current().add(request) { error in
+            Task { @MainActor in
+                message = error == nil
+                    ? "测试通知将在 2 秒后送达，请切到后台或锁屏查看横幅。"
+                    : "测试通知发送失败：\(error!.localizedDescription)"
+            }
+        }
     }
 
     /// 长按二维码保存到相册（需 Info.plist 的 NSPhotoLibraryAddUsageDescription）。

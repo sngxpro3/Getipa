@@ -1,4 +1,5 @@
 import Foundation
+import UIKit
 import UserNotifications
 
 /// 本地库：已下载记录 + 收藏/关注 + 更新监控。
@@ -16,7 +17,30 @@ final class LibraryStore: ObservableObject {
     private init() {
         downloads = Self.load([DownloadedItem].self, file: "downloads.json") ?? []
         tracked = Self.load([TrackedItem].self, file: "tracked.json") ?? []
+        migrateChannelsIfNeeded()
         ensureSelfTracked()
+        // 打开 App 后角标与已持久化的待更新数对齐
+        // （检查完成后由 persistTracked 再次同步）。
+        refreshBadge()
+    }
+
+    /// 发布通道一次性迁移（v1.3.1）：旧全局「包含预发布」开着的用户，
+    /// 存量 GitHub 条目此前都按含预发布检查，迁为 beta 还原旧行为；
+    /// 关着的保持解码默认的 stable。只跑一次，之后每项目独立调整，
+    /// 再拨全局开关只影响新建项目的默认通道，不回头改存量。
+    private func migrateChannelsIfNeeded() {
+        let key = "releaseChannelMigrationV1Done"
+        guard !UserDefaults.standard.bool(forKey: key) else { return }
+        UserDefaults.standard.set(true, forKey: key)
+        guard AppSettings.shared.includePrerelease else { return }
+        var changed = false
+        for index in tracked.indices where !tracked[index].isSourceItem {
+            if tracked[index].channel == .stable {
+                tracked[index].channel = .beta
+                changed = true
+            }
+        }
+        if changed { persistTracked() }
     }
 
     /// Getipa 默认监控自己（sngxpro3/Getipa），无需用户任何操作：
@@ -24,7 +48,7 @@ final class LibraryStore: ObservableObject {
     /// 自身条目不可暂停、不可取消监控（见 togglePause / cancelMonitoring 的守卫），
     /// 启动时强制恢复为监控中，兜底旧数据或异常状态。
     private func ensureSelfTracked() {
-        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.3.0"
+        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.3.1"
         let currentTag = "v\(version)"
         if let index = tracked.firstIndex(where: { $0.isSelf }) {
             var changed = false
@@ -49,7 +73,8 @@ final class LibraryStore: ObservableObject {
                 knownTag: currentTag, knownAssetName: nil, knownDigest: nil,
                 latestTag: nil, latestAssetName: nil, latestAssetURL: nil,
                 latestAssetSize: nil, latestDigest: nil, latestPublishedAt: nil,
-                lastCheckedAt: nil, isPaused: false, isMonitoring: true
+                lastCheckedAt: nil, isPaused: false, isMonitoring: true,
+                channel: AppSettings.shared.defaultChannel
             ), at: 0)
             persistTracked()
         }
@@ -84,7 +109,20 @@ final class LibraryStore: ObservableObject {
     }
 
     private func persistDownloads() { save(downloads, file: "downloads.json") }
-    private func persistTracked() { save(tracked, file: "tracked.json") }
+
+    /// 所有 tracked 变更都经这里落盘，顺带同步桌面角标：
+    /// 检查完成、忽略更新、暂停/取消监控、手动确认版本等
+    /// 待更新数变化的入口全覆盖，不靠各调用方记得刷角标。
+    private func persistTracked() {
+        save(tracked, file: "tracked.json")
+        refreshBadge()
+    }
+
+    /// 角标 = 实际监控中且有更新的项目数（暂停/未监控不计，
+    /// 与 updatesAvailable 口径一致）。
+    func refreshBadge() {
+        NotificationManager.updateBadge(count: updatesAvailable.count)
+    }
 
     // MARK: - 已下载
 
@@ -227,7 +265,10 @@ final class LibraryStore: ObservableObject {
                 knownTag: knownTag, knownAssetName: assetName, knownDigest: digest,
                 latestTag: nil, latestAssetName: nil, latestAssetURL: nil,
                 latestAssetSize: nil, latestDigest: nil, latestPublishedAt: nil,
-                lastCheckedAt: nil
+                lastCheckedAt: nil,
+                // 新项目默认通道：旧全局开关开 → beta，关 → stable
+                // （AppSettings.defaultChannel 已做迁移与同步）。
+                channel: AppSettings.shared.defaultChannel
             ))
         }
         persistTracked()
@@ -472,6 +513,7 @@ final class LibraryStore: ObservableObject {
             tracked[index].latestAssetSize = nil
             tracked[index].latestDigest = nil
             tracked[index].latestPublishedAt = nil
+            tracked[index].latestAssetIsStale = false
             tracked[index].latestFingerprint = nil
         } else {
             tracked.remove(at: index)
@@ -499,26 +541,44 @@ final class LibraryStore: ObservableObject {
         persistTracked()
     }
 
+    /// 切换某项目的发布通道（更新页长按菜单）。
+    /// 软件源条目不走 GitHub 通道、Getipa 自身跟随默认通道
+    /// （自更新下载按默认通道取包），两者不开放单独切换。
+    /// 切换后由界面触发一次检查重新过滤（缓存的原始列表可直接复用，
+    /// 不重复打 API）；检查失败时旧 latest* 暂留，下次检查纠正。
+    func setChannel(_ item: TrackedItem, channel: ReleaseChannel) {
+        guard !item.isSelf, !item.isSourceItem,
+              let index = tracked.firstIndex(where: { $0.id == item.id }),
+              tracked[index].channel != channel else { return }
+        tracked[index].channel = channel
+        persistTracked()
+    }
+
     // MARK: - 更新检查
 
     /// 检查全部被监控项目。打开 App 与后台刷新都会调用。
     /// 返回新发现更新的项目数（用于后台任务结果与通知去重）。
+    /// forceRefresh 为 true 时跳过 15 分钟缓存 TTL（下拉刷新/手动点
+    /// 检查/切换通道后），但仍带 ETag 条件请求；启动与后台检查走缓存。
     @discardableResult
-    func checkForUpdates(notify: Bool = true) async -> Int {
+    func checkForUpdates(notify: Bool = true, forceRefresh: Bool = false) async -> Int {
         guard !isCheckingUpdates else { return 0 }
         guard !monitoredItems.isEmpty else {
             lastCheckMessage = tracked.isEmpty
                 ? "暂无被监控的项目，下载或收藏后会自动监控更新。"
                 : "暂无被监控的项目（收藏均已取消监控，可在「收藏」段恢复监控）。"
+            refreshBadge()
             return 0
         }
         isCheckingUpdates = true
         defer { isCheckingUpdates = false }
         if notify { NotificationManager.requestAuthorizationIfNeeded() }
 
-        let includePrerelease = AppSettings.shared.includePrerelease
         var newlyFound: [TrackedItem] = []
-        var rateLimited = false
+        var rateLimitResetAt: Date?
+        var sawRateLimit = false
+        var atomFallbackCount = 0
+        var rateLimitedFailureCount = 0
 
         // 先查软件源条目、再查 GitHub 条目：GitHub 限额 break 不影响
         // 已处理完的源条目结果与通知。只检查实际监控中的项目：
@@ -527,44 +587,79 @@ final class LibraryStore: ObservableObject {
 
         for snapshot in tracked where snapshot.isActivelyMonitored && !snapshot.isSourceItem {
             do {
-                let release = try await api.latestRelease(
+                // 按该项目自己的发布通道过滤 releases 列表；
+                // 限流时 GitHubAPI 内部切 Atom 兜底，不再整轮 break。
+                let result = try await api.latestRelease(
                     owner: snapshot.owner, repo: snapshot.repo,
-                    includePrerelease: includePrerelease)
+                    channel: snapshot.channel, forceRefresh: forceRefresh)
+                if result.usedAtomFallback { atomFallbackCount += 1 }
+                if let resetAt = result.rateLimitResetAt, resetAt > Date() {
+                    sawRateLimit = true
+                    rateLimitResetAt = resetAt
+                } else if result.usedAtomFallback {
+                    sawRateLimit = true
+                }
                 // 检查期间被取消监控/暂停的，不再写入结果、不通知。
                 guard let index = tracked.firstIndex(where: { $0.id == snapshot.id }),
                       tracked[index].isActivelyMonitored else { continue }
                 tracked[index].lastCheckedAt = Date()
-                if let release, let asset = release.ipaAssets.first {
+                if let release = result.release {
                     let wasUpdate = tracked[index].hasUpdate
                     let previousLatest = tracked[index].latestTag
                     tracked[index].latestTag = release.tagName
-                    tracked[index].latestAssetName = asset.name
-                    tracked[index].latestAssetURL = asset.browserDownloadURL
-                    tracked[index].latestAssetSize = asset.size
-                    tracked[index].latestDigest = asset.sha256Hex
                     tracked[index].latestPublishedAt = release.publishedAt
+                    if let asset = release.ipaAssets.first {
+                        tracked[index].latestAssetName = asset.name
+                        tracked[index].latestAssetURL = asset.browserDownloadURL
+                        tracked[index].latestAssetSize = asset.size
+                        tracked[index].latestDigest = asset.sha256Hex
+                        tracked[index].latestAssetIsStale = false
+                    } else if result.usedAtomFallback {
+                        // Atom 只有 tag/标题/日期：保留旧资产信息展示，
+                        // 但 tag 已变时旧直链指向旧包，标记过期禁用转入，
+                        // 只更新 tag 提示；tag 没变则旧资产仍有效。
+                        tracked[index].latestAssetIsStale =
+                            previousLatest != release.tagName
+                            && tracked[index].latestAssetURL != nil
+                    } else {
+                        // 符合通道的最新 Release 没带 IPA：只提示 tag，
+                        // 清掉旧资产，避免旧包冒充新版。
+                        tracked[index].latestAssetName = nil
+                        tracked[index].latestAssetURL = nil
+                        tracked[index].latestAssetSize = nil
+                        tracked[index].latestDigest = nil
+                        tracked[index].latestAssetIsStale = false
+                    }
                     if tracked[index].hasUpdate && (!wasUpdate || previousLatest != release.tagName) {
                         newlyFound.append(tracked[index])
                     }
-                } else if release == nil {
-                    // 无 Release：比对 tags
+                } else if !result.usedAtomFallback {
+                    // 无符合通道的 Release：比对 tags 兜底。
+                    // Atom 兜底且无条目时不查 tags（API 正在限流）。
                     if let tag = try await api.latestTag(owner: snapshot.owner, repo: snapshot.repo),
+                       snapshot.channel.accepts(tag: tag, title: nil,
+                                                prerelease: nil, draft: false),
                        let index = tracked.firstIndex(where: { $0.id == snapshot.id }),
                        tracked[index].isActivelyMonitored {
                         let wasUpdate = tracked[index].hasUpdate
                         tracked[index].latestTag = tag
                         tracked[index].latestAssetName = nil
                         tracked[index].latestAssetURL = nil
+                        tracked[index].latestAssetSize = nil
+                        tracked[index].latestDigest = nil
+                        tracked[index].latestAssetIsStale = false
                         if tracked[index].hasUpdate && !wasUpdate {
                             newlyFound.append(tracked[index])
                         }
                     }
                 }
             } catch let error as GitHubAPIError {
-                if case .rateLimited = error {
-                    rateLimited = true
-                    lastCheckMessage = error.errorDescription
-                    break
+                if case .rateLimited(let resetAt) = error {
+                    // Atom 兜底与旧缓存都不可用才走到这里；
+                    // 不 break，后面的项目可能有缓存/Atom 可用。
+                    sawRateLimit = true
+                    rateLimitedFailureCount += 1
+                    if let resetAt { rateLimitResetAt = resetAt }
                 }
                 continue
             } catch {
@@ -578,13 +673,27 @@ final class LibraryStore: ObservableObject {
                 NotificationManager.notifyUpdate(item: item)
             }
         }
-        if !rateLimited {
-            let formatter = DateFormatter()
-            formatter.locale = Locale(identifier: "zh_CN")
-            formatter.dateFormat = "HH:mm"
-            let pausedNote = pausedCount > 0 ? "（\(pausedCount) 个已暂停）" : ""
-            lastCheckMessage = "上次检查 \(formatter.string(from: Date()))，共监控 \(monitoredItems.count) 个项目\(pausedNote)，\(updatesAvailable.count) 个有更新。"
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "zh_CN")
+        formatter.dateFormat = "HH:mm"
+        let pausedNote = pausedCount > 0 ? "（\(pausedCount) 个已暂停）" : ""
+        var message = "上次检查 \(formatter.string(from: Date()))，共监控 \(monitoredItems.count) 个项目\(pausedNote)，\(updatesAvailable.count) 个有更新。"
+        if sawRateLimit {
+            let resetNote = rateLimitResetAt.map {
+                "，约 \(formatter.string(from: $0)) 恢复"
+            } ?? ""
+            message += "GitHub API 已限流\(resetNote)"
+            if atomFallbackCount > 0 {
+                message += "，其中 \(atomFallbackCount) 个项目已用 Atom 订阅兜底检查（新版下载直链待限流恢复后补全）"
+            }
+            if rateLimitedFailureCount > 0 {
+                message += "，\(rateLimitedFailureCount) 个项目未能检查"
+            }
+            message += "。填入 GitHub Token 可大幅提高额度。"
         }
+        lastCheckMessage = message
+        // persistTracked 已同步角标，这里再刷一次兜底通知后的状态。
+        refreshBadge()
         return newlyFound.count
     }
 
@@ -639,6 +748,7 @@ enum NotificationManager {
     private static var didRequest = false
 
     /// 只在权限未决定时请求一次；已拒绝/已授权都不再打扰，静默降级。
+    /// 选项含 .badge，桌面角标与通知共用同一份授权。
     static func requestAuthorizationIfNeeded() {
         guard !didRequest else { return }
         didRequest = true
@@ -646,6 +756,21 @@ enum NotificationManager {
             guard settings.authorizationStatus == .notDetermined else { return }
             UNUserNotificationCenter.current()
                 .requestAuthorization(options: [.alert, .sound, .badge]) { _, _ in }
+        }
+    }
+
+    /// 同步桌面图标角标为待更新数（v1.3.1）。
+    /// iOS 17+ 用 UNUserNotificationCenter.setBadgeCount，
+    /// iOS 16 用 UIApplication.applicationIconBadgeNumber 兼容写法
+    /// （该属性 iOS 17 起弃用，故只在 16 分支使用）。
+    /// 未授权 badge 时系统静默不显示，不额外打扰用户。
+    @MainActor
+    static func updateBadge(count: Int) {
+        let badgeCount = max(0, count)
+        if #available(iOS 17.0, *) {
+            UNUserNotificationCenter.current().setBadgeCount(badgeCount) { _ in }
+        } else {
+            UIApplication.shared.applicationIconBadgeNumber = badgeCount
         }
     }
 
@@ -668,7 +793,7 @@ enum NotificationManager {
     static func notifyUpdate(item: TrackedItem) {
         let content = UNMutableNotificationContent()
         content.title = "Getipa 发现更新"
-        content.body = "\(item.repoFullName) 有新版本 \(item.latestTag ?? "")（当前已知 \(item.knownTag.isEmpty ? "版本未知" : item.knownTag)），打开 Getipa 可一键转入 LCSign。"
+        content.body = "\(item.repoFullName) 有新版本 \(item.latestTag ?? "")（当前已知 \(item.knownTag.isEmpty ? "版本未知" : item.knownTag)）\(item.latestAssetIsStale ? "，GitHub 限流中，下载直链待恢复后补全" : "，打开 Getipa 可一键转入 LCSign")。"
         content.sound = .default
         let request = UNNotificationRequest(
             identifier: "update-\(item.id)-\(item.latestTag ?? "")",
@@ -708,7 +833,7 @@ final class SelfUpdateManager: ObservableObject {
     }
 
     var currentTag: String {
-        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.3.0"
+        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.3.1"
         return "v\(version)"
     }
 
@@ -773,8 +898,13 @@ final class SelfUpdateManager: ObservableObject {
     private func prepareAndDownload(tag: String) async {
         do {
             let repo = try await GitHubAPI.shared.repository(owner: "sngxpro3", repo: "Getipa")
+            // 按自身监控条目的通道取包，与更新检查口径一致
+            // （自身通道跟随默认通道，旧开关开时为 beta）。
+            let selfChannel = LibraryStore.shared.tracked
+                .first(where: { $0.isSelf })?.channel
+                ?? AppSettings.shared.defaultChannel
             guard let item = try await GitHubAPI.shared.verifiedStoreItem(
-                repo: repo, includePrerelease: AppSettings.shared.includePrerelease),
+                repo: repo, channel: selfChannel),
                   let asset = item.primaryAsset else {
                 isDownloading = false
                 errorMessage = "最新版没有可下载的 IPA 资产，请稍后再试或到「更新」页查看。"

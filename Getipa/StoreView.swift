@@ -6,8 +6,8 @@ struct StoreView: View {
     /// 推荐页分页：默认显示前 10 个，上滑到底部自动再显示 10 个。
     @State private var recommendedVisibleCount = 10
     /// 热门精选粗分类选择在 viewModel 里（viewModel.hotCategory）：
-    /// 选类只过滤当前批展示，选中单类时点「换一批」只刷该类并凑满一页，
-    /// 10 小时冷却跨分类共享（同一套展示时间戳）。
+    /// 选类只过滤当前批展示，选中单类时点「换一批」只刷该类并凑满一页；
+    /// 轮次洗牌的已展示集跨分类共享，一轮内看过的不重复。
 
     var body: some View {
         NavigationStack {
@@ -163,8 +163,8 @@ struct StoreView: View {
                             icon: "flame.fill",
                             title: "热门精选",
                             message: viewModel.hotCategory == .all
-                                ? "根据 GitHub 仓库热度及星标数量随机推荐，每批 \(settings.hotPageSize) 个（可在「设置」调整为 3~10 个），点「换一批」换一组没看过的。"
-                                : "当前只看「\(viewModel.hotCategory.rawValue)」类：点「换一批」只换该类并凑满 \(settings.hotPageSize) 个，10 小时内看过的不会重复；实在凑不满会显示已有数量。",
+                                ? "根据 GitHub 仓库热度与 AltGallery 精选随机推荐，每批 \(settings.hotPageSize) 个（可在「设置」调整为 3~10 个），点「换一批」换一组没看过的；一轮内不重复，整池看完自动开始新一轮。"
+                                : "当前只看「\(viewModel.hotCategory.rawValue)」类：点「换一批」只换该类并凑满 \(settings.hotPageSize) 个，本轮看过的不会重复，该类看完一轮自动开始新一轮。",
                             colors: [.indigo, .purple]
                         )
                         if let notice = viewModel.hotNotice {

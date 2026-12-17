@@ -82,6 +82,114 @@ struct GHRelease: Codable, Hashable, Identifiable {
     }
 }
 
+// MARK: - 发布通道（v1.3.1）
+
+/// 每个监控项目独立的发布通道，决定更新检查认哪些 Release：
+/// - stable：只认正式版，排除 prerelease 及 tag/标题含
+///   alpha/beta/rc/nightly 的版本；
+/// - beta：含 alpha/beta/rc 预发布，排除 nightly；
+/// - nightly：全含（含每夜构建）。
+/// 三个通道都排除 tag/标题含「do not use」的版本（作者明确弃用的包，
+/// 常见于占位/误发 Release）和草稿。
+enum ReleaseChannel: String, Codable, CaseIterable, Identifiable, Hashable {
+    case stable
+    case beta
+    case nightly
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .stable: return "稳定版"
+        case .beta: return "Beta 测试版"
+        case .nightly: return "Nightly 每夜版"
+        }
+    }
+
+    var shortName: String {
+        switch self {
+        case .stable: return "稳定"
+        case .beta: return "Beta"
+        case .nightly: return "Nightly"
+        }
+    }
+
+    var systemImage: String {
+        switch self {
+        case .stable: return "checkmark.seal"
+        case .beta: return "flask"
+        case .nightly: return "moon.stars"
+        }
+    }
+
+    /// 该通道是否接受这个 Release（草稿一律不接受）。
+    func accepts(_ release: GHRelease) -> Bool {
+        accepts(tag: release.tagName, title: release.name,
+                prerelease: release.prerelease, draft: release.draft)
+    }
+
+    /// Atom 兜底没有 prerelease 标记，只能按 tag/标题关键词过滤，
+    /// prerelease 传 nil 表示未知：stable 通道此时只靠关键词排除，
+    /// 无关键词的预发布可能漏过（限流期间的已知取舍，恢复后 API 复核）。
+    func accepts(tag: String, title: String?, prerelease: Bool?, draft: Bool) -> Bool {
+        if draft { return false }
+        let text = "\(tag) \(title ?? "")".lowercased()
+        if Self.containsDoNotUse(text) { return false }
+        let isNightly = Self.containsKeyword("nightly", in: text)
+        switch self {
+        case .nightly:
+            return true
+        case .beta:
+            return !isNightly
+        case .stable:
+            if prerelease == true { return false }
+            if isNightly { return false }
+            return !Self.containsKeyword("alpha", in: text)
+                && !Self.containsKeyword("beta", in: text)
+                && !Self.containsKeyword("rc", in: text)
+                && !Self.containsReleaseCandidate(text)
+        }
+    }
+
+    /// 是否带预发布关键词（Atom 兜底推断 prerelease 标记用）。
+    static func looksPrerelease(tag: String, title: String?) -> Bool {
+        let text = "\(tag) \(title ?? "")".lowercased()
+        return containsKeyword("alpha", in: text)
+            || containsKeyword("beta", in: text)
+            || containsKeyword("rc", in: text)
+            || containsKeyword("nightly", in: text)
+            || containsReleaseCandidate(text)
+    }
+
+    /// 关键词边界匹配：前后不能是英文字母，允许数字/符号/中文相邻，
+    /// 这样 v1.0rc1、beta版 能命中，source、betamax 不误命中。
+    private static func containsKeyword(_ keyword: String, in text: String) -> Bool {
+        let pattern = "(?<![a-z])\(keyword)(?![a-z])"
+        guard let regex = try? NSRegularExpression(pattern: pattern) else {
+            return text.contains(keyword)
+        }
+        return regex.firstMatch(
+            in: text, range: NSRange(text.startIndex..., in: text)) != nil
+    }
+
+    private static func containsDoNotUse(_ text: String) -> Bool {
+        // do not use / do-not-use / do_not_use / donotuse 都算。
+        guard let regex = try? NSRegularExpression(
+            pattern: "do[\\s\\-_]*not[\\s\\-_]*use") else {
+            return text.contains("do not use")
+        }
+        return regex.firstMatch(
+            in: text, range: NSRange(text.startIndex..., in: text)) != nil
+    }
+
+    private static func containsReleaseCandidate(_ text: String) -> Bool {
+        guard let regex = try? NSRegularExpression(
+            pattern: "release[\\s\\-_]+candidate") else { return false }
+        return regex.firstMatch(
+            in: text, range: NSRange(text.startIndex..., in: text)) != nil
+    }
+}
+
 struct GHSearchResponse: Codable {
     let totalCount: Int
     let items: [GHRepository]
@@ -188,6 +296,11 @@ struct TrackedItem: Codable, Hashable, Identifiable {
     var latestAssetSize: Int64?
     var latestDigest: String?
     var latestPublishedAt: Date?
+    /// latestAsset* 是否已过期（v1.3.1）：限流时 Atom 兜底只拿到新 tag、
+    /// 拿不到资产直链，旧资产信息保留展示但标记过期，界面禁用一键转入，
+    /// 避免拿旧包冒充新版；API 恢复后下一次检查自动清除。
+    /// 旧持久化数据没有此字段，解码时默认 false。
+    var latestAssetIsStale: Bool = false
     var lastCheckedAt: Date?
     /// 暂停监控：留在列表里但不检查更新、不发通知，可一键恢复。
     /// 旧持久化数据没有此字段，解码时默认 false（见下方自定义 init）。
@@ -197,6 +310,12 @@ struct TrackedItem: Codable, Hashable, Identifiable {
     /// 可一键恢复；未收藏时取消监控直接移除条目。
     /// 旧持久化数据没有此字段，解码时默认 true（见下方自定义 init）。
     var isMonitoring: Bool = true
+    /// 发布通道（v1.3.1）：stable/beta/nightly，决定更新检查认哪些 Release。
+    /// 旧持久化数据/旧备份没有此字段，解码时默认 stable；
+    /// 全局 includePrerelease 旧设置开启的用户，存量条目在 LibraryStore
+    /// 首次启动时一次性迁移为 beta，新建条目按 AppSettings.defaultChannel。
+    /// 软件源条目不走 GitHub 通道，此字段恒为 stable、无实际作用。
+    var channel: ReleaseChannel = .stable
     /// 软件源条目字段（v1.1.0 新增，全部可选，旧 tracked.json 缺失时为 nil）：
     /// sourceKind 为 SourceKind 原始值（json/web/direct），sourceURL 为源地址，
     /// sourceAppKey 为源内稳定键，sourceDownloadURL 为已知版本下载链接，
@@ -247,7 +366,7 @@ extension TrackedItem {
         case owner, repo, repoFullName, avatarURL, isFavorite, knownTag
         case knownAssetName, knownDigest, latestTag, latestAssetName
         case latestAssetURL, latestAssetSize, latestDigest, latestPublishedAt
-        case lastCheckedAt, isPaused, isMonitoring
+        case latestAssetIsStale, lastCheckedAt, isPaused, isMonitoring, channel
         case sourceKind, sourceURL, sourceAppKey, bundleIdentifier
         case sourceDownloadURL, knownFingerprint, latestFingerprint
     }
@@ -271,9 +390,13 @@ extension TrackedItem {
         latestAssetSize = try c.decodeIfPresent(Int64.self, forKey: .latestAssetSize)
         latestDigest = try c.decodeIfPresent(String.self, forKey: .latestDigest)
         latestPublishedAt = try c.decodeIfPresent(Date.self, forKey: .latestPublishedAt)
+        latestAssetIsStale = try c.decodeIfPresent(Bool.self, forKey: .latestAssetIsStale) ?? false
         lastCheckedAt = try c.decodeIfPresent(Date.self, forKey: .lastCheckedAt)
         isPaused = try c.decodeIfPresent(Bool.self, forKey: .isPaused) ?? false
         isMonitoring = try c.decodeIfPresent(Bool.self, forKey: .isMonitoring) ?? true
+        // v1.3.1 发布通道：旧数据缺失/未知值时默认 stable，不让整表解码失败。
+        let decodedChannel = try? c.decodeIfPresent(ReleaseChannel.self, forKey: .channel)
+        channel = decodedChannel.flatMap { $0 } ?? .stable
         // v1.1.0 软件源字段：旧数据缺失时全部为 nil（GitHub 条目）。
         sourceKind = try c.decodeIfPresent(String.self, forKey: .sourceKind)
         sourceURL = try c.decodeIfPresent(String.self, forKey: .sourceURL)

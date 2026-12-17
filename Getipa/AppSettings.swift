@@ -5,8 +5,33 @@ import Foundation
 final class AppSettings: ObservableObject {
     static let shared = AppSettings()
 
+    /// 旧全局开关（v1.3.1 起语义收窄为「新监控项目的默认通道」）：
+    /// 商店筛选/搜索/详情/自更新下载仍按它决定是否含预发布，
+    /// 更新检查改按每个 TrackedItem.channel 过滤。
+    /// 与 defaultChannel 双向同步：开 = 默认 Beta，关 = 默认稳定；
+    /// 已单独设为 Nightly 的默认通道不会被「开」降回 Beta。
+    /// 设置页文案仍是「包含预发布版本」（SettingsView 不在本子任务范围，
+    /// 后续改名为「默认发布通道」时只需换 UI 绑定到 defaultChannel）。
     @Published var includePrerelease: Bool {
-        didSet { UserDefaults.standard.set(includePrerelease, forKey: "includePrerelease") }
+        didSet {
+            UserDefaults.standard.set(includePrerelease, forKey: "includePrerelease")
+            if includePrerelease {
+                if defaultChannel == .stable { defaultChannel = .beta }
+            } else if defaultChannel != .stable {
+                defaultChannel = .stable
+            }
+        }
+    }
+    /// 新建监控项目（下载/收藏/转入 LCSign）的默认发布通道（v1.3.1）。
+    /// 旧设置 includePrerelease 开启的用户首次升级时迁移为 beta，
+    /// 与存量条目的一次性迁移（LibraryStore）保持一致。
+    @Published var defaultChannel: ReleaseChannel {
+        didSet {
+            UserDefaults.standard.set(defaultChannel.rawValue,
+                                      forKey: "defaultReleaseChannel")
+            let include = defaultChannel != .stable
+            if includePrerelease != include { includePrerelease = include }
+        }
     }
     @Published var mirrorEnabled: Bool {
         didSet { UserDefaults.standard.set(mirrorEnabled, forKey: "mirrorEnabled") }
@@ -33,7 +58,23 @@ final class AppSettings: ObservableObject {
     @Published private(set) var hasToken: Bool
 
     private init() {
-        includePrerelease = UserDefaults.standard.bool(forKey: "includePrerelease")
+        let savedIncludePrerelease =
+            UserDefaults.standard.bool(forKey: "includePrerelease")
+        if let savedChannel = UserDefaults.standard.string(forKey: "defaultReleaseChannel")
+            .flatMap(ReleaseChannel.init(rawValue:)) {
+            defaultChannel = savedChannel
+            // 两处存储不一致时以 defaultChannel 为准并回写同步。
+            includePrerelease = savedChannel != .stable
+            if includePrerelease != savedIncludePrerelease {
+                UserDefaults.standard.set(includePrerelease, forKey: "includePrerelease")
+            }
+        } else {
+            // 首次升级到 v1.3.1：旧开关开 → 新项目默认 Beta，关 → 稳定。
+            includePrerelease = savedIncludePrerelease
+            defaultChannel = savedIncludePrerelease ? .beta : .stable
+            UserDefaults.standard.set(defaultChannel.rawValue,
+                                      forKey: "defaultReleaseChannel")
+        }
         mirrorEnabled = UserDefaults.standard.bool(forKey: "mirrorEnabled")
         mirrorPrefix = UserDefaults.standard.string(forKey: "mirrorPrefix") ?? ""
         let savedPageSize = UserDefaults.standard.integer(forKey: "hotPageSize")
@@ -238,6 +279,10 @@ struct GetipaBackup: Codable {
         var mirrorPrefix: String?
         var hotPageSize: Int?
         var includePrerelease: Bool?
+        /// 默认发布通道（v1.3.1 新增，ReleaseChannel 原始值；
+        /// 旧备份缺失为 nil，导入时按 includePrerelease 推导，
+        /// 且旧备份的存量条目按 beta 迁移，见 BackupManager.apply）。
+        var defaultChannel: String?
         var downloadCompleteAlertEnabled: Bool?
     }
 }
@@ -386,6 +431,7 @@ enum BackupManager {
                 mirrorPrefix: settings.mirrorPrefix,
                 hotPageSize: settings.hotPageSize,
                 includePrerelease: settings.includePrerelease,
+                defaultChannel: settings.defaultChannel.rawValue,
                 downloadCompleteAlertEnabled: settings.downloadCompleteAlertEnabled))
     }
 
@@ -474,6 +520,15 @@ enum BackupManager {
             }
             var item = item
             if item.isSelf { item.isPaused = false }
+            // 通道迁移：v1.3.1 之前的备份没有 defaultChannel 字段，
+            // 条目 channel 解码默认 stable；若旧全局开关开着，旧行为是
+            // 全部项目都含预发布，导入时把 GitHub 条目迁为 beta 还原。
+            // 新备份必带 defaultChannel，条目的显式通道原样保留。
+            if backup.settings.defaultChannel == nil,
+               backup.settings.includePrerelease == true,
+               !item.isSourceItem {
+                item.channel = .beta
+            }
             if let index = trackedIndexByID[item.id] {
                 mergedTracked[index] = item
             } else {
@@ -539,7 +594,14 @@ enum BackupManager {
         if let value = imported.mirrorEnabled { settings.mirrorEnabled = value }
         if let value = imported.mirrorPrefix { settings.mirrorPrefix = value }
         if let value = imported.hotPageSize { settings.hotPageSize = value }
-        if let value = imported.includePrerelease { settings.includePrerelease = value }
+        // 默认通道优先：新备份带 defaultChannel 时以它为准
+        // （赋值自动同步 includePrerelease）；旧备份只有开关时按开关推导。
+        if let raw = imported.defaultChannel,
+           let channel = ReleaseChannel(rawValue: raw) {
+            settings.defaultChannel = channel
+        } else if let value = imported.includePrerelease {
+            settings.includePrerelease = value
+        }
         if let value = imported.downloadCompleteAlertEnabled {
             settings.downloadCompleteAlertEnabled = value
         }

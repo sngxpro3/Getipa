@@ -46,7 +46,7 @@ struct UpdatesView: View {
                         )
                         .padding(.top, 60)
                     }
-                    .refreshable { await library.checkForUpdates(forceRefresh: true) }
+                    .refreshable { await library.checkForUpdates() }
                 } else {
                     List {
                         if let message = library.lastCheckMessage {
@@ -78,7 +78,7 @@ struct UpdatesView: View {
                                             Button {
                                                 library.togglePause(item)
                                                 if item.isPaused {
-                                                    Task { await library.checkForUpdates(forceRefresh: true) }
+                                                    Task { await library.checkForUpdates() }
                                                 }
                                             } label: {
                                                 Label(item.isPaused ? "恢复监控" : "暂停监控",
@@ -90,7 +90,7 @@ struct UpdatesView: View {
                             }
                         }
                     }
-                    .refreshable { await library.checkForUpdates(forceRefresh: true) }
+                    .refreshable { await library.checkForUpdates() }
                 }
                 }
             }
@@ -98,8 +98,6 @@ struct UpdatesView: View {
             .navigationTitle(segment == .favorites ? "收藏" : "更新")
             .toolbarBackground(.regularMaterial, for: .tabBar)
             .toolbarBackground(.visible, for: .tabBar)
-            // 打开更新页时角标与待更新数对齐（冷启动已在 LibraryStore 同步）。
-            .onAppear { library.refreshBadge() }
             .confirmationDialog(
                 "取消监控 \(cancelCandidate?.repoFullName ?? "")？",
                 isPresented: Binding(
@@ -126,7 +124,7 @@ struct UpdatesView: View {
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {
-                        Task { await library.checkForUpdates(forceRefresh: true) }
+                        Task { await library.checkForUpdates() }
                     } label: {
                         if library.isCheckingUpdates {
                             ProgressView().controlSize(.small)
@@ -154,7 +152,7 @@ struct UpdatesView: View {
                 )
                 .padding(.top, 60)
             }
-            .refreshable { await library.checkForUpdates(forceRefresh: true) }
+            .refreshable { await library.checkForUpdates() }
         } else {
             List {
                 Section("我的收藏（\(library.favorites.count)）") {
@@ -177,7 +175,7 @@ struct UpdatesView: View {
                                     Button {
                                         library.togglePause(item)
                                         if item.isPaused {
-                                            Task { await library.checkForUpdates(forceRefresh: true) }
+                                            Task { await library.checkForUpdates() }
                                         }
                                     } label: {
                                         Label(item.isPaused ? "恢复监控" : "暂停监控",
@@ -189,7 +187,7 @@ struct UpdatesView: View {
                     }
                 }
             }
-            .refreshable { await library.checkForUpdates(forceRefresh: true) }
+            .refreshable { await library.checkForUpdates() }
         }
     }
 
@@ -220,10 +218,6 @@ struct UpdatesView: View {
                 if item.isFavorite {
                     Image(systemName: "heart.fill").foregroundStyle(.pink)
                 }
-                if !item.isSourceItem && item.channel != .stable {
-                    Badge(text: item.channel.shortName,
-                          color: item.channel == .nightly ? .purple : .blue)
-                }
                 if canOpenDetail(item) {
                     Image(systemName: "chevron.right")
                         .font(.caption.weight(.semibold))
@@ -240,20 +234,13 @@ struct UpdatesView: View {
                         .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.borderedProminent)
-                // latestAssetIsStale：限流 Atom 兜底只有新 tag，
-                // 旧直链指向旧包，禁用转入防冒充新版。
-                .disabled(!LCSign.isInstalled || item.latestAssetURL == nil
-                          || item.latestAssetIsStale)
+                .disabled(!LCSign.isInstalled || item.latestAssetURL == nil)
                 Button("忽略") {
                     library.markUpdateHandled(item)
                 }
                 .buttonStyle(.bordered)
             }
-            if item.latestAssetIsStale {
-                Text("GitHub API 限流中，已通过 Atom 订阅发现新版，下载直链待限流恢复后自动补全；也可先到 GitHub 查看。")
-                    .font(.caption)
-                    .foregroundStyle(.orange)
-            } else if item.latestAssetURL == nil {
+            if item.latestAssetURL == nil {
                 Text(item.isSourceItem
                      ? "软件源里暂无可用下载链接，请到源里查看。"
                      : "该项目没有带 IPA 的 Release（仅检测到新 tag），请到 GitHub 查看。")
@@ -274,7 +261,7 @@ struct UpdatesView: View {
     /// 一键恢复监控并立即检查一次（收藏段未监控条目）。
     private func resumeMonitoring(_ item: TrackedItem) {
         library.resumeMonitoring(item)
-        Task { await library.checkForUpdates(forceRefresh: true) }
+        Task { await library.checkForUpdates() }
     }
 
     private func trackedRow(_ item: TrackedItem) -> some View {
@@ -295,10 +282,6 @@ struct UpdatesView: View {
             Spacer()
             if item.isFavorite {
                 Image(systemName: "heart.fill").foregroundStyle(.pink)
-            }
-            if !item.isSourceItem && item.channel != .stable {
-                Badge(text: item.channel.shortName,
-                      color: item.channel == .nightly ? .purple : .blue)
             }
             if item.isSelf {
                 Badge(text: "默认监控", color: .indigo)
@@ -324,7 +307,7 @@ struct UpdatesView: View {
                 Button {
                     library.togglePause(item)
                     if item.isPaused {
-                        Task { await library.checkForUpdates(forceRefresh: true) }
+                        Task { await library.checkForUpdates() }
                     }
                 } label: {
                     Image(systemName: item.isPaused ? "bell" : "bell.slash")
@@ -421,36 +404,12 @@ struct UpdatesView: View {
         return "已知版本 \(item.knownTag)\(item.latestTag.map { "，最新 \($0)" } ?? "")"
     }
 
-    /// 发布通道子菜单（长按菜单内）：切换后立即按新通道复查一次
-    /// （原始列表有缓存时只重新过滤，不重复打 API）。
-    @ViewBuilder
-    private func channelMenu(_ item: TrackedItem) -> some View {
-        Menu {
-            ForEach(ReleaseChannel.allCases) { channel in
-                Button {
-                    library.setChannel(item, channel: channel)
-                    if item.isActivelyMonitored {
-                        Task { await library.checkForUpdates(forceRefresh: true) }
-                    }
-                } label: {
-                    Label(channel.displayName,
-                          systemImage: item.channel == channel
-                              ? "checkmark" : channel.systemImage)
-                }
-            }
-        } label: {
-            Label("发布通道：\(item.channel.displayName)",
-                  systemImage: "antenna.radiowaves.left.and.right")
-        }
-    }
-
-    /// 长按菜单：手动确认已装版本（未监控的收藏同样可用，只是不发通知）
-    /// 与发布通道切换。Getipa 自身版本跟随 App，禁用手动改，
-    /// 通道跟随默认通道，不单独切换。
+    /// 长按菜单：手动确认已装版本（未监控的收藏同样可用，只是不发通知）。
+    /// Getipa 自身版本跟随 App，禁用手动改。
     @ViewBuilder
     private func manualVersionMenu(_ item: TrackedItem) -> some View {
         if item.isSelf {
-            Text("Getipa 已知版本跟随当前 App 版本，通道为\(item.channel.displayName)（跟随默认通道）")
+            Text("Getipa 已知版本跟随当前 App 版本")
         } else if item.isSourceItem {
             // 源条目无手动确认版本（靠版本/指纹自动判定），
             // 长按只保留恢复监控 / 取消收藏。
@@ -482,7 +441,6 @@ struct UpdatesView: View {
             } label: {
                 Label("手动确认已装版本", systemImage: "checkmark.seal")
             }
-            channelMenu(item)
             if item.isFavorite {
                 Button(role: .destructive) {
                     library.setFavorite(item, false)

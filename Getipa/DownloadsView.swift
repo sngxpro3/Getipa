@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 struct DownloadsView: View {
     @ObservedObject private var library = LibraryStore.shared
@@ -13,6 +14,10 @@ struct DownloadsView: View {
     /// IPA 内部信息（真实应用名/图标等）缓存与异步解析。
     @StateObject private var ipaInfoStore = IPAInfoStore()
     @State private var showCleanupConfirm = false
+    /// 长按复制后的轻提示 pill 文案，约 1.5 秒自动消失。
+    @State private var copiedMessage: String?
+    /// 连续复制时以最新一次为准，避免旧计时器提前收起新提示。
+    @State private var copiedToken = UUID()
 
     enum DownloadSort: String, CaseIterable, Identifiable {
         case time = "按时间"
@@ -138,6 +143,7 @@ struct DownloadsView: View {
                 }
             }
             .background(Color(.systemGroupedBackground))
+            .overlay(alignment: .bottom) { copiedPill }
             .navigationTitle("已下载")
             .environment(\.editMode, $editMode)
             .toolbar {
@@ -293,6 +299,100 @@ struct DownloadsView: View {
         ipaInfoStore.info(for: item, fileURL: library.fileURL(for: item))?.detailText
     }
 
+    // MARK: - 长按复制
+
+    /// IPA 内部解析到的 Bundle ID；未解析到/为空时 nil（长按菜单该项禁用）。
+    private func bundleID(_ item: DownloadedItem) -> String? {
+        guard let bundleID = ipaInfoStore.info(for: item,
+                                               fileURL: library.fileURL(for: item))?.bundleID,
+              !bundleID.trimmingCharacters(in: .whitespaces).isEmpty else {
+            return nil
+        }
+        return bundleID
+    }
+
+    /// 复制到剪贴板并弹轻提示 pill，约 1.5 秒后自动消失。
+    private func copyToPasteboard(_ text: String, message: String) {
+        UIPasteboard.general.string = text
+        let token = UUID()
+        copiedToken = token
+        withAnimation(.easeInOut(duration: 0.2)) {
+            copiedMessage = message
+        }
+        Task {
+            try? await Task.sleep(nanoseconds: 1_500_000_000)
+            if copiedToken == token {
+                withAnimation(.easeInOut(duration: 0.2)) {
+                    copiedMessage = nil
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var copiedPill: some View {
+        if let copiedMessage {
+            Label(copiedMessage, systemImage: "checkmark.circle.fill")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(.white)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 10)
+                .background(Color.black.opacity(0.78), in: Capsule())
+                .shadow(color: .black.opacity(0.18), radius: 8, y: 3)
+                .padding(.bottom, 18)
+                .allowsHitTesting(false)
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+        }
+    }
+
+    /// 长按菜单：复制 App 名称 / Bundle ID / 下载链接。
+    /// 无对应数据时该项禁用（Bundle ID 依赖 IPA 内部解析，
+    /// 解析完成后自动可用；下载链接为空的旧记录同样禁用）。
+    @ViewBuilder
+    private func copyMenu(_ item: DownloadedItem) -> some View {
+        let name = displayTitle(item).trimmingCharacters(in: .whitespacesAndNewlines)
+        let link = item.downloadURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        Button {
+            copyToPasteboard(name, message: "已复制 App 名称")
+        } label: {
+            Label("复制 App 名称", systemImage: "app.badge")
+        }
+        .disabled(name.isEmpty)
+        Button {
+            if let bundleID = bundleID(item) {
+                copyToPasteboard(bundleID, message: "已复制 Bundle ID")
+            }
+        } label: {
+            Label("复制 Bundle ID", systemImage: "number")
+        }
+        .disabled(bundleID(item) == nil)
+        Button {
+            copyToPasteboard(link, message: "已复制下载链接")
+        } label: {
+            Label("复制下载链接", systemImage: "link")
+        }
+        .disabled(link.isEmpty)
+    }
+
+    /// 长按预览：紧凑的图标 + 名称 + Bundle ID/来源，不整行放大。
+    private func copyPreview(_ item: DownloadedItem) -> some View {
+        HStack(spacing: 12) {
+            ipaIcon(item, size: 46)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(displayTitle(item))
+                    .font(.subheadline.weight(.semibold))
+                    .lineLimit(2)
+                Text(bundleID(item) ?? originText(item))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(14)
+        .frame(width: 300)
+    }
+
     private func activeRow(url: String, progress: DownloadManager.Progress) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack {
@@ -414,6 +514,13 @@ struct DownloadsView: View {
                 }
                 .opacity(0)
             }
+        }
+        // 长按复制 App 名称 / Bundle ID / 下载链接（编辑多选模式不挂，
+        // 避免与选择手势冲突）；与整行跳转、左滑删除共存。
+        .contextMenu {
+            copyMenu(item)
+        } preview: {
+            copyPreview(item)
         }
         .task(id: "\(item.id)|\(item.size)") {
             ipaInfoStore.loadIfNeeded(item: item, fileURL: library.fileURL(for: item))

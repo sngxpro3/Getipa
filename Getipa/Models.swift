@@ -213,11 +213,71 @@ struct StoreItem: Codable, Hashable, Identifiable {
     /// 仅推荐链路有值：少年歌行pro 的推荐语。
     var recommendationNote: String?
     var recommendationCategory: String?
+    /// 应用 bundleId（v1.3.2 新增）：AltGallery / 自定义软件源条目有值，
+    /// GitHub 搜索验证条目无从得知为 nil。热门池靠它跨来源去重
+    /// （同一应用不同仓库/不同源只留一条，GitHub 条目优先）。
+    var bundleIdentifier: String?
+    /// 自定义软件源来源（v1.3.2 新增，全部可选）：热门池自动纳入
+    /// 用户已启用源的应用时填写，GitHub / AltGallery / 推荐条目为 nil。
+    /// originSourceURL 是源条目的可识别标记：热门加载/刷新时按已启用源
+    /// 重算源条目集合，加源扩池、删源/停用同步移除、源刷新同步更新，
+    /// 都靠它把源条目与 GitHub 条目区分开。originAppKey 为源内稳定键
+    /// （SourceApp.key），详情页据此回查 SourceStore 的最新数据。
+    var originSourceName: String?
+    var originSourceURL: String?
+    var originAppKey: String?
+    /// 是否合成条目（v1.3.2 新增）：源应用下载链接不是 GitHub Release
+    /// 直链时，repo 是合成的展示模型（owner 固定 "source"、name 为
+    /// 应用名、fullName 为 bundleId 等展示串），不存在真实仓库。
+    /// true 时详情必须走 SourceAppDetailView（源版本列表/下载/收藏
+    /// 监控都按源走），不能走 GitHub 详情页（历史版本/收藏会打假仓库）；
+    /// false/nil 表示 repo 是真实 GitHub 仓库（源条目解析出真实
+    /// owner/repo 时也为 false，详情走 GitHub 页）。
+    var originIsSynthetic: Bool?
 
-    var id: String { repo.fullName.lowercased() }
+    /// 合成源条目的 id 用 SourceTrackedID 的稳定哈希（与软件源监控
+    /// 条目同一身份规则），因为其 repo.fullName 只是展示串、可能重名；
+    /// 其余条目（GitHub / AltGallery / GitHub 型源条目）仍用仓库全名，
+    /// 保证同一仓库跨来源同 id、天然去重且 GitHub 条目可顶替源条目。
+    var id: String {
+        if originIsSynthetic == true,
+           let originSourceURL, let originAppKey {
+            return SourceTrackedID.itemID(sourceURL: originSourceURL,
+                                          appKey: originAppKey)
+        }
+        return repo.fullName.lowercased()
+    }
     var ipaAssets: [GHAsset] { release.ipaAssets }
     var primaryAsset: GHAsset? { ipaAssets.first }
     var isRecommended: Bool { recommendationNote != nil }
+    /// 是否来自用户已启用的自定义软件源（热门卡片标注来源源名用）。
+    var isFromCustomSource: Bool { originSourceURL != nil }
+    /// 是否合成源条目：详情走源应用页而非 GitHub 仓库页。
+    var needsSourceDetail: Bool { originIsSynthetic == true }
+}
+
+extension StoreItem {
+    enum CodingKeys: String, CodingKey {
+        case repo, release, recommendationNote, recommendationCategory
+        case bundleIdentifier, originSourceName, originSourceURL
+        case originAppKey, originIsSynthetic
+    }
+
+    /// 兼容旧版热门池缓存 / 搜索历史 / 备份：v1.3.2 新字段缺失时
+    /// 全部为 nil（旧条目按 GitHub 条目处理），不让整表解码失败。
+    /// 编码走合成实现 + 上面的 CodingKeys，新字段会一并写出。
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        repo = try c.decode(GHRepository.self, forKey: .repo)
+        release = try c.decode(GHRelease.self, forKey: .release)
+        recommendationNote = try c.decodeIfPresent(String.self, forKey: .recommendationNote)
+        recommendationCategory = try c.decodeIfPresent(String.self, forKey: .recommendationCategory)
+        bundleIdentifier = try c.decodeIfPresent(String.self, forKey: .bundleIdentifier)
+        originSourceName = try c.decodeIfPresent(String.self, forKey: .originSourceName)
+        originSourceURL = try c.decodeIfPresent(String.self, forKey: .originSourceURL)
+        originAppKey = try c.decodeIfPresent(String.self, forKey: .originAppKey)
+        originIsSynthetic = try c.decodeIfPresent(Bool.self, forKey: .originIsSynthetic)
+    }
 }
 
 // MARK: - 推荐列表

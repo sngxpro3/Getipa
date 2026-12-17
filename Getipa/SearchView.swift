@@ -103,58 +103,75 @@ final class SearchViewModel: ObservableObject {
 struct SearchView: View {
     @StateObject private var viewModel = SearchViewModel()
     @ObservedObject private var settings = AppSettings.shared
+    /// 内部搜索的数据来源：已添加源缓存 + 已下载/收藏/监控记录。
+    @ObservedObject private var sourceStore = SourceStore.shared
+    @ObservedObject private var library = LibraryStore.shared
+    /// 已下载 IPA 的真实应用名 / Bundle ID（后台解析，解析到后自动纳入匹配）。
+    @StateObject private var ipaInfoStore = IPAInfoStore()
     @State private var showClearHistoryConfirm = false
+    /// 顶部分段：外部搜索（默认，GitHub）/ 内部搜索（只查本机）。
+    @State private var segment: Segment = .external
+
+    enum Segment: String, CaseIterable, Identifiable {
+        case external = "外部搜索"
+        case internalSearch = "内部搜索"
+        var id: String { rawValue }
+    }
 
     var body: some View {
         NavigationStack {
-            Group {
-                if viewModel.isSearching {
-                    VStack(spacing: 12) {
-                        ProgressView()
-                        Text("正在搜索并验证 IPA 资产…")
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                    }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                } else if !viewModel.results.isEmpty {
-                    ScrollView {
-                        LazyVStack(spacing: 14) {
-                            ForEach(viewModel.results) { item in
-                                NavigationLink {
-                                    DetailView(item: item)
-                                } label: {
-                                    StoreCard(item: item)
-                                }
-                                .buttonStyle(.plain)
-                            }
-                        }
-                        .padding(.horizontal)
-                        .padding(.vertical, 14)
-                    }
-                } else if !viewModel.history.isEmpty {
-                    historyList
-                } else {
-                    ScrollView {
-                        EmptyStateView(
-                            icon: "magnifyingglass",
-                            title: viewModel.hasSearched ? "没有结果" : "搜索 IPA 项目",
-                            message: "输入关键词搜索 GitHub，只显示最新 Release 带 IPA 的项目；也可以直接粘贴仓库链接或 owner/repo 手动添加。"
-                        )
-                        .padding(.top, 60)
+            VStack(spacing: 0) {
+                Picker("搜索范围", selection: $segment) {
+                    ForEach(Segment.allCases) { option in
+                        Text(option.rawValue).tag(option)
                     }
                 }
+                .pickerStyle(.segmented)
+                .padding(.horizontal)
+                .padding(.vertical, 10)
+
+                if segment == .external {
+                    externalBanner
+                } else {
+                    internalBanner
+                }
+
+                Group {
+                    if segment == .external {
+                        externalContent
+                    } else {
+                        internalContent
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
             .background(Color(.systemGroupedBackground))
             .toolbarBackground(.regularMaterial, for: .tabBar)
             .toolbarBackground(.visible, for: .tabBar)
             .navigationTitle("搜索")
-            .searchable(text: $viewModel.query, prompt: "关键词、仓库链接或 owner/repo")
+            .searchable(text: $viewModel.query,
+                        prompt: Text(segment == .external
+                            ? "关键词、仓库链接或 owner/repo"
+                            : "名称、Bundle ID 或仓库名"))
             .onSubmit(of: .search) {
-                Task { await viewModel.search() }
+                // 内部搜索输入即出结果，不联网；回车只对外部搜索生效。
+                if segment == .external {
+                    Task { await viewModel.search() }
+                }
             }
             .onChange(of: viewModel.query) { newValue in
                 if newValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     viewModel.queryCleared()
+                }
+            }
+            .onChange(of: segment) { newValue in
+                if newValue == .internalSearch {
+                    loadDownloadIPAInfos()
+                }
+            }
+            .onChange(of: library.downloads) { _ in
+                if segment == .internalSearch {
+                    loadDownloadIPAInfos()
                 }
             }
             .confirmationDialog("清空全部搜索历史？", isPresented: $showClearHistoryConfirm,
@@ -177,6 +194,97 @@ struct SearchView: View {
                 Button("知道了", role: .cancel) { viewModel.errorMessage = nil }
             } message: {
                 Text(viewModel.errorMessage ?? "")
+            }
+        }
+    }
+
+    // MARK: - 说明条
+
+    /// 外部搜索说明条：借推荐语引用块的版式，换蓝色与推荐语的橙色区分。
+    private var externalBanner: some View {
+        HStack(alignment: .top, spacing: 6) {
+            Image(systemName: "quote.opening")
+                .font(.caption)
+                .foregroundStyle(.blue)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("外部搜索 · GitHub")
+                    .font(.caption.weight(.bold))
+                    .foregroundStyle(.blue)
+                Text("搜索 App 以外的 GitHub 仓库/项目；也可粘贴仓库链接或 owner/repo 直接添加。结果只显示已确认最新 Release 带 IPA 的项目，没有 IPA 的会被过滤。")
+                    .font(.subheadline)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.blue.opacity(0.10),
+                    in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .padding(.horizontal)
+        .padding(.bottom, 8)
+    }
+
+    /// 内部搜索说明条：同版式换青色，说明只查本机、不联网。
+    private var internalBanner: some View {
+        HStack(alignment: .top, spacing: 6) {
+            Image(systemName: "quote.opening")
+                .font(.caption)
+                .foregroundStyle(.teal)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("内部搜索 · 本机")
+                    .font(.caption.weight(.bold))
+                    .foregroundStyle(.teal)
+                Text("只搜本机已添加软件源的应用、已下载、收藏/监控项目，不联网。输入名称、Bundle ID 或仓库名即时出结果。")
+                    .font(.subheadline)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.teal.opacity(0.10),
+                    in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .padding(.horizontal)
+        .padding(.bottom, 8)
+    }
+
+    // MARK: - 外部搜索（原有 GitHub 搜索与搜索历史，逻辑不变）
+
+    @ViewBuilder
+    private var externalContent: some View {
+        if viewModel.isSearching {
+            VStack(spacing: 12) {
+                ProgressView()
+                Text("正在搜索并验证 IPA 资产…")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else if !viewModel.results.isEmpty {
+            ScrollView {
+                LazyVStack(spacing: 14) {
+                    ForEach(viewModel.results) { item in
+                        NavigationLink {
+                            DetailView(item: item)
+                        } label: {
+                            StoreCard(item: item)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.horizontal)
+                .padding(.vertical, 14)
+            }
+        } else if !viewModel.history.isEmpty {
+            historyList
+        } else {
+            ScrollView {
+                EmptyStateView(
+                    icon: "magnifyingglass",
+                    title: viewModel.hasSearched ? "没有结果" : "搜索 IPA 项目",
+                    message: "输入关键词搜索 GitHub，只显示最新 Release 带 IPA 的项目；也可以直接粘贴仓库链接或 owner/repo 手动添加。"
+                )
+                .padding(.top, 60)
             }
         }
     }
@@ -227,5 +335,404 @@ struct SearchView: View {
         }
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
+    }
+
+    // MARK: - 内部搜索（只查本机，输入即出结果）
+
+    /// 进入内部搜索时后台解析已下载 IPA 的应用名 / Bundle ID，
+    /// 解析到一条刷新一条，匹配范围随之扩大；不阻塞输入与列表。
+    private func loadDownloadIPAInfos() {
+        for item in library.downloads {
+            ipaInfoStore.loadIfNeeded(item: item, fileURL: library.fileURL(for: item))
+        }
+    }
+
+    private var localSourceAppCount: Int {
+        sourceStore.sources.reduce(0) { $0 + $1.apps.count }
+    }
+
+    private var internalContent: some View {
+        let query = viewModel.query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let search = localSearchResults(query: query)
+        return Group {
+            if query.isEmpty {
+                ScrollView {
+                    EmptyStateView(
+                        icon: "internaldrive",
+                        title: "搜索本机应用",
+                        message: "本机现有：已添加源应用 \(localSourceAppCount) 个、已下载 \(library.downloads.count) 个、收藏/监控 \(library.tracked.count) 个。输入名称、Bundle ID 或仓库名即时搜索，不联网。"
+                    )
+                    .padding(.top, 60)
+                }
+            } else if search.results.isEmpty {
+                ScrollView {
+                    VStack(spacing: 14) {
+                        EmptyStateView(
+                            icon: "magnifyingglass",
+                            title: "本地没有找到",
+                            message: "内部搜索只查已添加源应用、已下载、收藏/监控项目。换个名称、Bundle ID 或仓库名试试，或切到外部搜索去 GitHub 找。"
+                        )
+                        Button("切到外部搜索") {
+                            segment = .external
+                        }
+                        .buttonStyle(.borderedProminent)
+                    }
+                    .padding(.top, 60)
+                }
+            } else {
+                List {
+                    Section {
+                        ForEach(search.results) { entry in
+                            localRow(entry)
+                                .listRowBackground(Color.clear)
+                                .listRowSeparator(.hidden)
+                                .listRowInsets(EdgeInsets(top: 5, leading: 16,
+                                                          bottom: 5, trailing: 16))
+                        }
+                    } header: {
+                        Text("本地结果（\(search.total)）")
+                    } footer: {
+                        if search.total > search.results.count {
+                            Text("结果较多，仅显示前 \(search.results.count) 条，请细化关键词。")
+                        }
+                    }
+                }
+                .listStyle(.plain)
+                .scrollContentBackground(.hidden)
+            }
+        }
+    }
+
+    private func localRow(_ entry: LocalSearchEntry) -> some View {
+        HStack(spacing: 12) {
+            RepoAvatar(urlString: entry.iconURL, fallbackKey: entry.fallbackKey, size: 46)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(entry.title)
+                    .font(.subheadline.weight(.semibold))
+                    .lineLimit(1)
+                if let subtitle = entry.subtitle, !subtitle.isEmpty {
+                    Text(subtitle)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+                if !entry.badges.isEmpty {
+                    HStack(spacing: 6) {
+                        ForEach(entry.badges) { badge in
+                            Badge(text: badge.text, color: badge.color)
+                        }
+                    }
+                    .lineLimit(1)
+                }
+            }
+            Spacer(minLength: 0)
+            if entry.hasDestination {
+                Image(systemName: "chevron.right")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.tertiary)
+            }
+        }
+        .padding(12)
+        .background(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .fill(Color(.secondarySystemGroupedBackground))
+        )
+        .contentShape(Rectangle())
+        .background(localDestinationLink(entry))
+    }
+
+    /// 点进对应详情（沿用现有导航方式）：
+    /// 源应用进 SourceAppDetailView；GitHub 项目经 ProjectDetailLoaderView
+    /// 加载验证后进 DetailView（与已下载/更新页一致）。
+    /// 源已删除等无处可跳的条目不挂链接、行不可点。
+    @ViewBuilder
+    private func localDestinationLink(_ entry: LocalSearchEntry) -> some View {
+        switch entry.destination {
+        case .source(let source, let app):
+            NavigationLink {
+                SourceAppDetailView(sourceURL: source.url,
+                                    appKey: app.key,
+                                    snapshotSource: source,
+                                    snapshotApp: app)
+            } label: {
+                EmptyView()
+            }
+            .opacity(0)
+        case .github(let owner, let repo, let fullName):
+            NavigationLink {
+                ProjectDetailLoaderView(owner: owner, repo: repo, fullName: fullName)
+            } label: {
+                EmptyView()
+            }
+            .opacity(0)
+        case .none:
+            EmptyView()
+        }
+    }
+
+    /// 本地聚合搜索：已添加源应用 + 已下载 + 收藏/监控，按身份去重合并，
+    /// 同一应用在多处出现时只出一行、来源徽章叠加
+    /// （源名 / 已下载 / 收藏 / 监控）。名称 / Bundle ID / 仓库名子串匹配，
+    /// 多个空格分隔的词须全部命中；名称精确/前缀命中排前面。
+    private func localSearchResults(query: String)
+        -> (results: [LocalSearchEntry], total: Int) {
+        let tokens = query.lowercased()
+            .split(whereSeparator: { $0.isWhitespace })
+            .map(String.init)
+        guard !tokens.isEmpty else { return ([], 0) }
+
+        var byID: [String: LocalSearchEntry] = [:]
+        var order: [String] = []
+
+        func merge(_ candidate: LocalSearchEntry) {
+            if var existing = byID[candidate.id] {
+                for badge in candidate.badges
+                where !existing.badges.contains(where: { $0.text == badge.text }) {
+                    existing.badges.append(badge)
+                }
+                if existing.subtitle == nil { existing.subtitle = candidate.subtitle }
+                if existing.iconURL == nil { existing.iconURL = candidate.iconURL }
+                existing.searchFields += candidate.searchFields
+                if !existing.hasDestination { existing.destination = candidate.destination }
+                byID[candidate.id] = existing
+            } else {
+                byID[candidate.id] = candidate
+                order.append(candidate.id)
+            }
+        }
+
+        func sourceEntryID(sourceURL: String, appKey: String) -> String {
+            "source|\(sourceURL.lowercased())|\(appKey)"
+        }
+
+        // 1) 已添加源应用（SourceStore 缓存，含已停用监控的源，应用仍可浏览）。
+        //    顺带建下载链接 / 应用名索引，供已下载的源记录归并到同一行。
+        var entryIDByDownloadURL: [String: String] = [:]
+        var entryIDsByAppName: [String: [String]] = [:]
+        for source in sourceStore.sources {
+            for app in source.apps {
+                let id = sourceEntryID(sourceURL: source.url, appKey: app.key)
+                var subtitleParts: [String] = []
+                if let bundleID = app.bundleIdentifier, !bundleID.isEmpty {
+                    subtitleParts.append(bundleID)
+                } else if let developer = app.developerName, !developer.isEmpty {
+                    subtitleParts.append(developer)
+                }
+                if let latest = app.latestVersion,
+                   !latest.version.trimmingCharacters(in: .whitespaces).isEmpty {
+                    subtitleParts.append("v\(latest.version)")
+                }
+                merge(LocalSearchEntry(
+                    id: id,
+                    title: app.name,
+                    subtitle: subtitleParts.isEmpty ? nil
+                        : subtitleParts.joined(separator: " · "),
+                    iconURL: app.iconURL ?? source.iconURL,
+                    fallbackKey: app.name,
+                    badges: [LocalBadge(text: Self.truncatedBadge(source.name),
+                                        color: .teal)],
+                    searchFields: [app.name, app.bundleIdentifier, app.key,
+                                   app.developerName].compactMap { $0 },
+                    destination: .source(source, app)
+                ))
+                for version in app.versions {
+                    entryIDByDownloadURL[version.downloadURL.lowercased()] = id
+                }
+                entryIDsByAppName[app.name.lowercased(), default: []].append(id)
+            }
+        }
+
+        // 2) 收藏 / 监控（LibraryStore tracked）：源条目归并到源应用行，
+        //    GitHub 条目按 owner/repo 建行；源已删除/应用已不在源里时
+        //    单独成行、无处可跳（与更新页一致）。
+        for item in library.tracked {
+            var badges: [LocalBadge] = []
+            if item.isFavorite {
+                badges.append(LocalBadge(text: "收藏", color: .pink))
+            }
+            if item.isMonitoring {
+                badges.append(LocalBadge(text: "监控", color: .indigo))
+                if item.isPaused {
+                    badges.append(LocalBadge(text: "已暂停", color: .gray))
+                }
+            }
+            if item.isSourceItem {
+                if let sourceURL = item.sourceURL, let appKey = item.sourceAppKey,
+                   sourceStore.app(sourceURL: sourceURL, key: appKey) != nil {
+                    merge(LocalSearchEntry(
+                        id: sourceEntryID(sourceURL: sourceURL, appKey: appKey),
+                        title: item.repoFullName,
+                        subtitle: item.bundleIdentifier,
+                        iconURL: item.avatarURL,
+                        fallbackKey: item.repoFullName,
+                        badges: badges,
+                        searchFields: [item.repoFullName, item.bundleIdentifier]
+                            .compactMap { $0 },
+                        destination: .none
+                    ))
+                } else {
+                    merge(LocalSearchEntry(
+                        id: "tracked|\(item.id)",
+                        title: item.repoFullName,
+                        subtitle: item.bundleIdentifier.map { "\($0) · 软件源已删除" }
+                            ?? "软件源已删除",
+                        iconURL: item.avatarURL,
+                        fallbackKey: item.repoFullName,
+                        badges: [LocalBadge(text: "软件源已删除", color: .gray)] + badges,
+                        searchFields: [item.repoFullName, item.bundleIdentifier]
+                            .compactMap { $0 },
+                        destination: .none
+                    ))
+                }
+            } else {
+                let subtitle = item.knownTag.isEmpty
+                    ? item.repoFullName
+                    : "\(item.repoFullName) · \(item.knownTag)"
+                merge(LocalSearchEntry(
+                    id: "github|\(item.id)",
+                    title: item.repo,
+                    subtitle: subtitle,
+                    iconURL: item.avatarURL,
+                    fallbackKey: item.repoFullName,
+                    badges: badges,
+                    searchFields: [item.repo, item.repoFullName, item.owner,
+                                   item.bundleIdentifier].compactMap { $0 },
+                    destination: .github(owner: item.owner, repo: item.repo,
+                                          fullName: item.repoFullName)
+                ))
+            }
+        }
+
+        // 3) 已下载：GitHub 记录归并到仓库行；源记录先按下载链接、
+        //    再按唯一应用名归并到源应用行；归并不到的源记录单独成行。
+        //    IPA 解析到的真实应用名 / Bundle ID 一并纳入匹配。
+        for item in library.downloads {
+            let info = ipaInfoStore.info(for: item, fileURL: library.fileURL(for: item))
+            let fields = [item.assetName, item.fileName, item.repo, item.repoFullName,
+                          item.owner, info?.displayName, info?.bundleID]
+                .compactMap { $0 }
+            let badge = LocalBadge(text: "已下载", color: .green)
+            if library.isSourceDownloadRecord(item) {
+                let matchedID = entryIDByDownloadURL[item.downloadURL.lowercased()]
+                    ?? entryIDsByAppName[item.repoFullName.lowercased()]
+                        .flatMap { $0.count == 1 ? $0.first : nil }
+                if let matchedID {
+                    merge(LocalSearchEntry(
+                        id: matchedID,
+                        title: item.repoFullName,
+                        subtitle: nil,
+                        iconURL: item.avatarURL,
+                        fallbackKey: item.repoFullName,
+                        badges: [badge],
+                        searchFields: fields,
+                        destination: .none
+                    ))
+                } else {
+                    let tag = item.tag.trimmingCharacters(in: .whitespaces)
+                    merge(LocalSearchEntry(
+                        id: "download|\(item.id)",
+                        title: info?.displayName ?? item.repoFullName,
+                        subtitle: tag.isEmpty ? "软件源下载"
+                            : "软件源下载 · \(tag)",
+                        iconURL: item.avatarURL,
+                        fallbackKey: item.repoFullName,
+                        badges: [badge],
+                        searchFields: fields,
+                        destination: .none
+                    ))
+                }
+            } else {
+                let tag = item.tag.trimmingCharacters(in: .whitespaces)
+                merge(LocalSearchEntry(
+                    id: "github|\(item.owner.lowercased())/\(item.repo.lowercased())",
+                    title: item.repo,
+                    subtitle: tag.isEmpty ? item.repoFullName
+                        : "\(item.repoFullName) · \(tag)",
+                    iconURL: item.avatarURL,
+                    fallbackKey: item.repoFullName,
+                    badges: [badge],
+                    searchFields: fields,
+                    destination: .github(owner: item.owner, repo: item.repo,
+                                          fullName: item.repoFullName)
+                ))
+            }
+        }
+
+        // 4) 匹配与排序：全部词命中才入选；标题精确/前缀/包含依次靠前。
+        let joinedQuery = tokens.joined(separator: " ")
+        // 徽章统一排序：源名 → 已下载 → 收藏 → 监控 → 其余状态。
+        func badgeRank(_ text: String) -> Int {
+            switch text {
+            case "已下载": return 1
+            case "收藏": return 2
+            case "监控": return 3
+            case "已暂停", "软件源已删除": return 4
+            default: return 0
+            }
+        }
+        var scored: [(score: Int, entry: LocalSearchEntry)] = []
+        for id in order {
+            guard var entry = byID[id] else { continue }
+            entry.badges.sort { badgeRank($0.text) < badgeRank($1.text) }
+            let haystack = ([entry.title] + entry.searchFields)
+                .joined(separator: "\n").lowercased()
+            guard tokens.allSatisfy({ haystack.contains($0) }) else { continue }
+            let title = entry.title.lowercased()
+            let score: Int
+            if title == joinedQuery {
+                score = 0
+            } else if title.hasPrefix(joinedQuery) {
+                score = 1
+            } else if title.contains(joinedQuery) {
+                score = 2
+            } else {
+                score = 3
+            }
+            scored.append((score, entry))
+        }
+        scored.sort {
+            if $0.score != $1.score { return $0.score < $1.score }
+            return $0.entry.title.localizedStandardCompare($1.entry.title)
+                == .orderedAscending
+        }
+        let limit = 300
+        return (Array(scored.prefix(limit).map { $0.entry }), scored.count)
+    }
+
+    /// 源名徽章截断，避免长源名把一行徽章挤爆。
+    private static func truncatedBadge(_ name: String) -> String {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.count > 14 else { return trimmed.isEmpty ? "软件源" : trimmed }
+        return String(trimmed.prefix(14)) + "…"
+    }
+}
+
+// MARK: - 内部搜索条目
+
+private struct LocalBadge: Identifiable {
+    let text: String
+    let color: Color
+    var id: String { text }
+}
+
+private enum LocalDestination {
+    case source(SoftwareSource, SourceApp)
+    case github(owner: String, repo: String, fullName: String)
+    case none
+}
+
+private struct LocalSearchEntry: Identifiable {
+    let id: String
+    var title: String
+    var subtitle: String?
+    var iconURL: String?
+    var fallbackKey: String
+    var badges: [LocalBadge] = []
+    var searchFields: [String] = []
+    var destination: LocalDestination = .none
+
+    var hasDestination: Bool {
+        if case .none = destination { return false }
+        return true
     }
 }

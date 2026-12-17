@@ -377,6 +377,181 @@ enum PresetSources {
     ]
 }
 
+// MARK: - 少年歌行精选源（远程推送，v1.3.2）
+
+/// 仓库根 featured-sources.json 里的一条推送源：
+/// {name, url, note, category, appCount?}。note 为推荐语，
+/// category 为分类文案（如「工具 · 影音」），appCount 可缺省
+/// （缺省时金卡不显示应用数，点开详情以实际解析为准）。
+struct FeaturedSource: Codable, Hashable, Identifiable {
+    var name: String
+    var url: String
+    var note: String?
+    var category: String?
+    var appCount: Int?
+
+    var id: String { url.lowercased() }
+
+    init(name: String, url: String, note: String? = nil,
+         category: String? = nil, appCount: Int? = nil) {
+        self.name = name
+        self.url = url
+        self.note = note
+        self.category = category
+        self.appCount = appCount
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case name, url, note, category, appCount
+    }
+
+    /// 容错解码：字段缺失 / 空串 / appCount 写成字符串都不拖垮整表，
+    /// 无效条目在 FeaturedSourcesService.validated 里过滤。
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        name = Self.trimmed(try container.decodeIfPresent(String.self, forKey: .name)) ?? ""
+        url = Self.trimmed(try container.decodeIfPresent(String.self, forKey: .url)) ?? ""
+        note = Self.trimmed(try container.decodeIfPresent(String.self, forKey: .note))
+        category = Self.trimmed(try container.decodeIfPresent(String.self, forKey: .category))
+        if let count = try? container.decodeIfPresent(Int.self, forKey: .appCount) {
+            appCount = count
+        } else if let text = try? container.decodeIfPresent(String.self, forKey: .appCount) {
+            appCount = text.flatMap { Int($0.filter { $0.isNumber }) }
+        } else {
+            appCount = nil
+        }
+    }
+
+    private static func trimmed(_ raw: String?) -> String? {
+        let value = raw?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return value.isEmpty ? nil : value
+    }
+}
+
+enum FeaturedSourcesService {
+    /// 后台推送文件（仓库根 featured-sources.json，与 recommendations.json 同模式）。
+    static let remoteURL = URL(
+        string: "https://raw.githubusercontent.com/sngxpro3/Getipa/main/featured-sources.json")!
+
+    /// 内置兜底：拉取失败 / 远程为空时用。目前为空，
+    /// 精选源页只显示预设 AltGallery 卡 + 暂无推送源提示。
+    static let fallback: [FeaturedSource] = []
+
+    /// 拉取推送源。成功返回校验后的数组（可能为空，调用方换 fallback）；
+    /// 网络 / 状态码 / 解码失败返回 nil，调用方保留已有列表或用 fallback，
+    /// 不因一次抖动把已展示的金卡清空。
+    static func fetch() async -> [FeaturedSource]? {
+        var request = URLRequest(url: remoteURL)
+        request.setValue("Getipa/1.3.2 (iOS)", forHTTPHeaderField: "User-Agent")
+        request.timeoutInterval = 15
+        request.cachePolicy = .reloadIgnoringLocalCacheData
+        do {
+            let (data, response) = try await URLSession.shared.data(for: request)
+            guard let http = response as? HTTPURLResponse, http.statusCode == 200 else {
+                return nil
+            }
+            let payload = try JSONDecoder().decode(FeaturedSourcesPayload.self, from: data)
+            return validated(payload.sources ?? [])
+        } catch {
+            return nil
+        }
+    }
+
+    /// 过滤无效条目：地址须能解包成 http(s)（包装链接一并规范化），
+    /// 名称缺失时用域名兜底；按规范化地址去重，保留首次出现。
+    static func validated(_ sources: [FeaturedSource]) -> [FeaturedSource] {
+        var seen = Set<String>()
+        var result: [FeaturedSource] = []
+        for source in sources {
+            guard let normalized = SourceLink.unwrap(source.url) else { continue }
+            var item = source
+            item.url = normalized
+            if item.name.isEmpty {
+                item.name = URL(string: normalized)?.host ?? "精选源"
+            }
+            if let count = item.appCount, count <= 0 {
+                item.appCount = nil
+            }
+            guard seen.insert(item.id).inserted else { continue }
+            result.append(item)
+        }
+        return result
+    }
+}
+
+private struct FeaturedSourcesPayload: Decodable {
+    var sources: [FeaturedSource]?
+}
+
+// MARK: - GitHub 直链反推仓库 / 分享目标（v1.3.2）
+
+/// 从下载直链反推出的 GitHub 仓库标识。
+struct GitHubRepoRef: Hashable {
+    var owner: String
+    var repo: String
+
+    var displayName: String { "\(owner)/\(repo)" }
+    var urlString: String { "https://github.com/\(owner)/\(repo)" }
+}
+
+enum GitHubReleaseLink {
+    /// github.com/{owner}/{repo}/releases/download/... → 仓库；
+    /// 镜像前缀拼在前面的直链（…/https://github.com/…）也能识别。
+    /// 非 GitHub / 非 releases 下载路径返回 nil。
+    static func repo(fromDownloadURL urlString: String) -> GitHubRepoRef? {
+        var candidates = [urlString]
+        if let range = urlString.range(of: "github.com/", options: .caseInsensitive),
+           range.lowerBound != urlString.startIndex {
+            candidates.append("https://" + String(urlString[range.lowerBound...]))
+        }
+        for candidate in candidates {
+            guard let url = URL(string: candidate),
+                  let host = url.host?.lowercased(),
+                  host == "github.com" || host == "www.github.com" else {
+                continue
+            }
+            let parts = url.pathComponents.filter { $0 != "/" && !$0.isEmpty }
+            guard parts.count >= 5,
+                  parts[2].lowercased() == "releases",
+                  parts[3].lowercased() == "download" else {
+                continue
+            }
+            let owner = parts[0]
+            var repo = parts[1]
+            if repo.lowercased().hasSuffix(".git") {
+                repo = String(repo.dropLast(4))
+            }
+            guard isValidName(owner), isValidName(repo) else { continue }
+            return GitHubRepoRef(owner: owner, repo: repo)
+        }
+        return nil
+    }
+
+    private static func isValidName(_ name: String) -> Bool {
+        guard !name.isEmpty, name != ".", name != ".." else { return false }
+        return name.allSatisfy { $0.isLetter || $0.isNumber || "-_.".contains($0) }
+    }
+}
+
+/// 源应用分享目标：GitHub 直链分享仓库地址；网页嗅探型源分享
+/// 发布页本身（源页面 URL）；其他分享下载直链。
+struct SourceShareTarget: Hashable {
+    var urlString: String
+    /// 分享文案里的链接说明（GitHub 仓库 / 发布页 / 下载直链）。
+    var label: String
+
+    static func resolve(sourceKind: SourceKind, sourceURL: String,
+                        downloadURL: String) -> SourceShareTarget {
+        if let repo = GitHubReleaseLink.repo(fromDownloadURL: downloadURL) {
+            return SourceShareTarget(urlString: repo.urlString, label: "GitHub 仓库")
+        }
+        if sourceKind == .web {
+            return SourceShareTarget(urlString: sourceURL, label: "发布页")
+        }
+        return SourceShareTarget(urlString: downloadURL, label: "下载直链")
+    }
+}
+
 enum SourceError: LocalizedError {
     case invalidURL
     case httpStatus(Int)
@@ -515,7 +690,7 @@ enum SourceLink {
 // MARK: - 源服务（预览 / 刷新 / 指纹）
 
 enum SourceService {
-    private static let userAgent = "Getipa/1.3.1 (iOS)"
+    private static let userAgent = "Getipa/1.3.2 (iOS)"
     private static let maxResponseBytes = 5 * 1024 * 1024
     private static let maxWebApps = 50
     private static let headConcurrency = 4

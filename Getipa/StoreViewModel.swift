@@ -6,6 +6,15 @@ import Foundation
 /// - 候选池只增不减地累积（本地缓存）：GitHub 搜索验证入池 +
 ///   AltGallery 精选（all-apps.json，失败静默）映射入池，两者按
 ///   repo fullName 去重，GitHub 已验证条目优先于 AltGallery 合成条目。
+/// - v1.3.2 起池子再加一路：用户已启用自定义软件源的已缓存应用自动
+///   入池（syncCustomSourcePool）。源条目带 originSourceURL 标记，
+///   热门加载/出现/换一批/下拉刷新时按当前已启用源重算集合——加源
+///   扩池、删源/停用同步移除、源刷新同步更新，都不需要源侧通知。
+///   与 GitHub/AltGallery 按 repo id + bundleId 去重（已有条目优先，
+///   源条目不重复入池）；单源上限 50 个按更新时间取新，防大源淹没。
+///   下载链接是 GitHub Release 直链的源应用解析出真实 owner/repo，
+///   详情走 GitHub 页；非 GitHub 直链合成展示条目，详情走源应用页
+///   （SourceAppDetailView），下载/收藏监控按源走，不打假仓库。
 /// - 轮次洗牌替代旧 10 小时冷却：本轮展示过的项目记录进已展示集
 ///   （持久化），一轮内「换一批」不重复；整池（未屏蔽）抽完才开
 ///   新一轮并给出提示。分类换一批与「全部」共享同一已展示集——
@@ -212,11 +221,21 @@ final class StoreViewModel: ObservableObject {
     func loadIfNeeded() async {
         guard !didLoad else { return }
         didLoad = true
-        // 先读缓存立刻展示，再后台刷新
+        // 先读缓存立刻展示，再后台刷新。缓存里的源条目先与当前已启用源
+        // 对齐（上次会话删源/停用后杀掉 App，缓存里还留着旧源条目），
+        // 对齐后再抽首批，避免已删源的应用闪现一帧。
         if let cached = HotCache.load() {
             hotPool = cached
             hotFromCache = true
+            syncCustomSourcePool()
             drawInitialBatch()
+        } else {
+            // 无缓存（首装/缓存被清）：源条目不依赖网络，先入池，
+            // GitHub/AltGallery 还没回来时也能先展示一批源应用。
+            syncCustomSourcePool()
+            if !hotPool.isEmpty {
+                drawInitialBatch()
+            }
         }
         // AltGallery 入池与 GitHub 刷新并行：raw 文件不占 API 额度，
         // 失败静默（见 refreshAltGalleryPool），不影响现有池展示。
@@ -241,6 +260,9 @@ final class StoreViewModel: ObservableObject {
     func storeAppeared() {
         guard didLoad, track == .hot else { return }
         refreshBlocked()
+        // 从软件源页加源/删源/停用/刷新后切回热门：先重算源条目集合
+        // （加源扩池、删停用移除并从当前批剔除），再校准展示条数补位。
+        syncCustomSourcePool()
         Task { await self.ensureHotDisplay() }
     }
 
@@ -262,6 +284,28 @@ final class StoreViewModel: ObservableObject {
     func refreshBlocked() {
         blockedIDs = HotBlockStore.loadIDs()
         hotItems.removeAll { blockedIDs.contains($0.id) }
+    }
+
+    /// 热门卡片长按屏蔽（v1.3.2）：合成源条目的详情走源应用页、
+    /// 没有 GitHub 详情页的屏蔽按钮，屏蔽入口统一放在卡片长按菜单，
+    /// 保证源条目与 GitHub 条目一样可屏蔽、屏蔽名单对源条目生效。
+    /// 屏蔽后立刻从当前批移除；源条目同时被同步移出池子（不占单源
+    /// 名额），GitHub 条目留在池中仅展示过滤，与详情页屏蔽一致。
+    func blockHotItem(_ item: StoreItem) {
+        let displayName = item.originSourceName.map {
+            "\(item.repo.name)（\($0)）"
+        } ?? item.repo.fullName
+        HotBlockStore.block(id: item.id, fullName: displayName)
+        refreshBlocked()
+        syncCustomSourcePool()
+    }
+
+    /// 热门卡片长按解除屏蔽：源条目下一次同步即重新入池，
+    /// 这里直接同步让它立刻回到池子（本轮是否展示仍由轮次决定）。
+    func unblockHotItem(_ item: StoreItem) {
+        HotBlockStore.unblock(id: item.id)
+        refreshBlocked()
+        syncCustomSourcePool()
     }
 
     // MARK: - 热门精选：刷新
@@ -288,7 +332,9 @@ final class StoreViewModel: ObservableObject {
         isLoadingHot = true
         defer { isLoadingHot = false }
         if force {
-            // 下拉刷新顺带强制更新 AltGallery 池（失败静默，不弹窗）。
+            // 下拉刷新先重算自定义源条目（源在别处刷新/增删后同步），
+            // 再顺带强制更新 AltGallery 池（失败静默，不弹窗）。
+            syncCustomSourcePool()
             await refreshAltGalleryPool(force: true)
         }
         let includePrerelease = AppSettings.shared.includePrerelease
@@ -401,6 +447,46 @@ final class StoreViewModel: ObservableObject {
         "「\(category.rawValue)」类暂时只找到 \(count) 个（每页 \(size) 个），已全部显示；可再点「换一批」继续查找，或切换到「全部」。"
     }
 
+    /// 加权洗牌（v1.3.2）：轮次制不变（仍从本轮未展示池无放回抽取、
+    /// 已展示集照常记录），只是抽取概率按更新时间加权，让最近更新的
+    /// 项目（含刚刷新出新版的自定义源应用）更容易先被看到，而不是
+    /// 与几年没更新的项目同概率。权重：基础 1；7 天内更新 +1.0、
+    /// 30 天内 +0.6、90 天内 +0.3、一年内 +0.1（无日期不加）；
+    /// 自定义源条目再 +0.25——用户亲手加的源适度优先，但单源已有
+    /// 50 个入池上限，加权幅度也压得低，不会把整批刷成同一个源。
+    /// GitHub/AltGallery 条目同规则按 Release 日期加权，混排口径一致。
+    /// 实现用 Efraimidis-Spirakis 加权无放回抽样：key = u^(1/w)，
+    /// 按 key 降序即加权随机顺序，一次排序 O(n log n)，池规模无压力。
+    private func weightedShuffled(_ items: [StoreItem]) -> [StoreItem] {
+        guard items.count > 1 else { return items }
+        let now = Date()
+        return items
+            .map { item -> (key: Double, item: StoreItem) in
+                let weight = Self.hotDrawWeight(item: item, now: now)
+                // u 取 (0,1] 避免 pow(0, …) 把 key 压成 0 扎堆垫底。
+                let u = 1.0 - Double.random(in: 0..<1)
+                return (pow(u, 1.0 / weight), item)
+            }
+            .sorted { $0.key > $1.key }
+            .map { $0.item }
+    }
+
+    private static func hotDrawWeight(item: StoreItem, now: Date) -> Double {
+        var weight = 1.0
+        if let publishedAt = item.release.publishedAt {
+            let ageDays = now.timeIntervalSince(publishedAt) / 86_400
+            switch ageDays {
+            case ..<7: weight += 1.0       // 含未来日期（源日期写错）按最新算
+            case ..<30: weight += 0.6
+            case ..<90: weight += 0.3
+            case ..<365: weight += 0.1
+            default: break
+            }
+        }
+        if item.isFromCustomSource { weight += 0.25 }
+        return weight
+    }
+
     /// 轮次抽批：先从本轮未展示池随机抽；不足一页且该范围（全部/单类）
     /// 已有本轮展示过的项目时，判定该范围已看完一轮——重置其已展示集
     /// 开新一轮，再从上一轮项目里补满本批（优先最早看过的、避开当前批，
@@ -414,7 +500,7 @@ final class StoreViewModel: ObservableObject {
     /// 调用前应先扩池（扩池能找到新面孔就不用提前开新一轮）。
     private func drawRoundBatch(category: HotCategory, size: Int)
         -> (batch: [StoreItem], notice: String?) {
-        var batch = Array(eligibleItems(for: category).shuffled().prefix(size))
+        var batch = Array(weightedShuffled(eligibleItems(for: category)).prefix(size))
         guard batch.count < size else { return (batch, nil) }
         let batchIDs = Set(batch.map(\.id))
         let scopeShown = shownPool.filter {
@@ -537,9 +623,8 @@ final class StoreViewModel: ObservableObject {
             // 当前批是混合批/别类批时不动（展示仍按选中类过滤当前批）。
             guard hotBatchCategory == hotCategory else { return }
             let currentIDs = Set(hotItems.map(\.id))
-            let additions = Array(eligibleItems(for: hotCategory)
-                .filter { !currentIDs.contains($0.id) }
-                .shuffled().prefix(needed))
+            let additions = Array(weightedShuffled(eligibleItems(for: hotCategory)
+                .filter { !currentIDs.contains($0.id) }).prefix(needed))
             if !additions.isEmpty {
                 hotItems += additions
                 markShown(additions)
@@ -555,7 +640,7 @@ final class StoreViewModel: ObservableObject {
         if unblockedPool.count < size {
             await runExpansion(untilUnseen: needed)
         }
-        var additions = Array(eligiblePool.shuffled().prefix(needed))
+        var additions = Array(weightedShuffled(eligiblePool).prefix(needed))
         var startedNewRound = false
         if additions.count < needed {
             // 本轮未展示凑不齐补位：整池已看完一轮，开新一轮补齐。
@@ -611,6 +696,9 @@ final class StoreViewModel: ObservableObject {
 
     private func performShuffleHot() async {
         refreshBlocked()
+        // 换一批前重算源条目集合：新加源的应用本批即可抽到，
+        // 已删/停用源的应用不会再被抽出（当前批的剔除由同步负责）。
+        syncCustomSourcePool()
         // 捕获点击时的选中类：换一批进行中视图会禁用分类 chips，
         // 整批抽完必然与选中类一致，不会出现抽了 A 类却在看 B 类。
         let category = hotCategory
@@ -1008,17 +1096,34 @@ final class StoreViewModel: ObservableObject {
 
     /// AltGallery 条目入池：按 id（repo fullName 小写）与现有池去重。
     /// 已有 GitHub 验证条目（repo.id > 0，真实星标/语言/Release）优先，
-    /// 不被合成条目覆盖；已有合成条目（repo.id < 0）则用新数据更新
-    /// 版本/下载链接，避免 AltGallery 更新后池里冻着旧版。
-    /// 入池后走同一套 HotCache 持久化，重启直接从缓存展示。
+    /// 不被合成条目覆盖；已有自定义源条目（originSourceURL 非 nil）
+    /// 同样优先——用户亲手加的源信息更全（源版本列表/sha256/源名标注），
+    /// 不被 AltGallery 顶掉；已有 AltGallery 合成条目（repo.id < 0 且
+    /// 无来源标记）则用新数据更新版本/下载链接，避免池里冻着旧版。
+    /// 再按 bundleId 去重：同一应用已以别的仓库/源条目在池时跳过，
+    /// 避免热门里同应用出现两次。入池后走同一套 HotCache 持久化。
     private func mergeAltGalleryIntoPool(_ items: [StoreItem]) {
         var byID = Dictionary(uniqueKeysWithValues: hotPool.map { ($0.id, $0) })
+        var bundleOwners: [String: String] = [:] // bundleId 小写 -> 占用条目 id
+        for item in hotPool {
+            if let bundle = item.bundleIdentifier?.lowercased(), !bundle.isEmpty {
+                bundleOwners[bundle] = item.id
+            }
+        }
         var changed = false
         for item in items {
-            if let existing = byID[item.id], existing.repo.id > 0 {
+            if let existing = byID[item.id],
+               existing.repo.id > 0 || existing.isFromCustomSource {
+                continue
+            }
+            if let bundle = item.bundleIdentifier?.lowercased(), !bundle.isEmpty,
+               let ownerID = bundleOwners[bundle], ownerID != item.id {
                 continue
             }
             byID[item.id] = item
+            if let bundle = item.bundleIdentifier?.lowercased(), !bundle.isEmpty {
+                bundleOwners[bundle] = item.id
+            }
             categoryCache.removeValue(forKey: item.id)
             changed = true
         }
@@ -1041,21 +1146,12 @@ final class StoreViewModel: ObservableObject {
     private static func storeItem(fromAltGalleryApp app: AltGalleryApp) -> StoreItem? {
         guard let version = app.versions?.first,
               let downloadURL = version.downloadURL,
-              let components = URLComponents(string: downloadURL),
-              components.scheme == "https",
-              components.host == "github.com" || components.host == "www.github.com"
+              let parsed = parseGitHubReleaseURL(downloadURL)
         else { return nil }
-        // path 切分（百分号编码已解码）: [owner, repo, "releases", "download", tag, file]
-        let parts = components.path.split(separator: "/").map(String.init)
-        guard parts.count == 6, parts[2] == "releases", parts[3] == "download" else {
-            return nil
-        }
-        let owner = parts[0]
-        let repo = parts[1]
-        let tag = parts[4]
-        let fileName = parts[5]
-        guard !owner.isEmpty, !repo.isEmpty, !tag.isEmpty,
-              AssetFilter.isIPAAsset(name: fileName) else { return nil }
+        let owner = parsed.owner
+        let repo = parsed.repo
+        let tag = parsed.tag
+        let fileName = parsed.fileName
         let fullName = "\(owner)/\(repo)"
         let date = version.date.flatMap { Self.altGalleryDateFormatter.date(from: $0) }
         // tag 可能含中文/特殊字符，拼 Release 链接前编码（iOS 16 的
@@ -1093,20 +1189,52 @@ final class StoreViewModel: ObservableObject {
             language: nil,
             htmlURL: "https://github.com/\(owner)/\(repo)",
             updatedAt: date,
-            topics: altGalleryTopics(category: app.category)
+            topics: sourceCategoryTopics(category: app.category)
         )
-        return StoreItem(repo: repository, release: release)
+        // bundleId 一并带上：与自定义源条目跨来源去重（见 merge 函数）。
+        // origin* 不填：AltGallery 是内置精选、不是用户自定义源，
+        // 不能被 syncCustomSourcePool 当源条目误删。
+        return StoreItem(repo: repository, release: release,
+                         bundleIdentifier: app.bundleIdentifier)
     }
 
-    /// AltGallery 分类 -> topics，让现有 HotCategoryClassifier 能推断：
-    /// utilities/developer→工具，entertainment/photo-video→影音，
-    /// games→游戏，social/lifestyle/未知只给 ios（靠描述推断，多归其他）。
-    private static func altGalleryTopics(category: String?) -> [String] {
+    /// 解析 GitHub Release 下载直链：
+    /// (http|https)://github.com/{owner}/{repo}/releases/download/{tag}/{file}
+    /// 且 file 必须是 IPA 资产。AltGallery 入池与自定义源入池共用：
+    /// 解析成功说明有真实仓库，详情/历史版本/收藏监控可走 GitHub 页。
+    private static func parseGitHubReleaseURL(_ downloadURL: String)
+        -> (owner: String, repo: String, tag: String, fileName: String)? {
+        guard let components = URLComponents(string: downloadURL),
+              components.scheme == "https" || components.scheme == "http",
+              components.host == "github.com" || components.host == "www.github.com"
+        else { return nil }
+        // path 切分（百分号编码已解码）: [owner, repo, "releases", "download", tag, file]
+        let parts = components.path.split(separator: "/").map(String.init)
+        guard parts.count == 6, parts[2] == "releases", parts[3] == "download" else {
+            return nil
+        }
+        let owner = parts[0]
+        let repo = parts[1]
+        let tag = parts[4]
+        let fileName = parts[5]
+        guard !owner.isEmpty, !repo.isEmpty, !tag.isEmpty,
+              AssetFilter.isIPAAsset(name: fileName) else { return nil }
+        return (owner, repo, tag, fileName)
+    }
+
+    /// AltSource 分类 -> topics，让现有 HotCategoryClassifier 能推断：
+    /// utilities/developer/productivity→工具，entertainment/photo-video/
+    /// music→影音，games→游戏，其余（social/lifestyle/未知等）只给 ios，
+    /// 靠应用名/副标题/描述推断，推断不出归「其他」。AltGallery 与
+    /// 自定义源共用同一映射，保证同一应用两条链路分类一致。
+    private static func sourceCategoryTopics(category: String?) -> [String] {
         switch category?.lowercased() {
-        case "utilities", "developer": return ["ios", "utilities"]
-        case "entertainment": return ["ios", "media"]
-        case "photo-video": return ["ios", "photo"]
-        case "games": return ["ios", "game"]
+        case "utilities", "utility", "tools", "developer", "developer-tools",
+             "productivity":
+            return ["ios", "utilities"]
+        case "entertainment", "music": return ["ios", "media"]
+        case "photo-video", "photo", "video": return ["ios", "photo"]
+        case "games", "game": return ["ios", "game"]
         default: return ["ios"]
         }
     }
@@ -1120,6 +1248,272 @@ final class StoreViewModel: ObservableObject {
             hash = hash &* 0x0000_0100_0000_01b3
         }
         return -(Int(hash & 0x7FFF_FFFF) + 1)
+    }
+
+    // MARK: - 热门精选：自定义软件源入池（v1.3.2）
+
+    /// 单源入池上限：一个大源（如 AltGallery 134 个）不能把热门池
+    /// 淹没成单源列表；按最新版本日期取新 50 个，其余仍可在软件源页
+    /// 浏览/下载，只是不进热门随机池。
+    private static let customSourcePoolCapPerSource = 50
+
+    /// 按当前已启用自定义源重算池中源条目集合（同步、只读 SourceStore
+    /// 已缓存应用，不发网络请求；源本身的刷新由软件源页负责）。
+    /// 调用时机：首载（缓存对齐）、切回热门页、换一批、下拉刷新——
+    /// 加源扩池、删源/停用同步移除、源刷新后版本/日期同步更新，
+    /// 都在这几个时机收敛，不需要源侧发通知。
+    /// 规则：
+    /// - 只纳入已启用源；每源按最新版本日期降序（无日期垫底、精选
+    ///   优先）取至多 50 个可入池应用（被去重/屏蔽跳过的不占名额）；
+    /// - 与池中非源条目（GitHub 验证/AltGallery）按 id（仓库全名）
+    ///   与 bundleId 去重，已有条目优先，源条目不重复入池——同一
+    ///   仓库日后被 GitHub 验证顶替后，源版本也不会再挤回来；
+    /// - 源条目之间同样按 id + bundleId 去重，先到先得（源顺序即
+    ///   SourceStore 存储顺序，源内新版本优先）；
+    /// - 被屏蔽的源应用不入池（不占单源名额），解除屏蔽后下次同步
+    ///   自动回来；屏蔽判定与展示过滤共用同一 blockedIDs；
+    /// - 当前批同步对齐：源条目被移除（删源/停用/被去重）时从当前批
+    ///   剔除，版本更新时换成新数据；若该仓库已被 GitHub 验证条目
+    ///   顶替入池，当前批换成 GitHub 版继续展示，不无故缩批。
+    ///   剔除造成的短批由 ensureHotDisplay 在页面出现时补位。
+    /// - 已展示集 shownAt 不动：移除的源应用若同轮重新加回，仍算
+    ///   本轮看过、不重复出现，保住轮次洗牌不重复的承诺；新加源的
+    ///   新应用没有展示记录，下一批即可抽到。
+    private func syncCustomSourcePool() {
+        let enabledSources = SourceStore.shared.sources.filter { $0.isEnabled }
+        let nonSourceItems = hotPool.filter { !$0.isFromCustomSource }
+        let nonSourceByID = Dictionary(
+            uniqueKeysWithValues: nonSourceItems.map { ($0.id, $0) })
+        var takenIDs = Set(nonSourceByID.keys)
+        var takenBundles = Set<String>()
+        for item in nonSourceItems {
+            if let bundle = item.bundleIdentifier?.lowercased(), !bundle.isEmpty {
+                takenBundles.insert(bundle)
+            }
+        }
+
+        var desired: [StoreItem] = []
+        for source in enabledSources {
+            // 源内按更新时间取新：最新版本日期降序，无日期垫底，
+            // 同日期精选优先、再按名称，保证截断结果稳定可预期。
+            let sortedApps = source.apps.sorted { lhs, rhs in
+                let lhsDate = lhs.latestVersion?.date
+                let rhsDate = rhs.latestVersion?.date
+                if lhsDate != rhsDate {
+                    return (lhsDate ?? .distantPast) > (rhsDate ?? .distantPast)
+                }
+                if lhs.isFeatured != rhs.isFeatured { return lhs.isFeatured }
+                return lhs.name.localizedStandardCompare(rhs.name) == .orderedAscending
+            }
+            var acceptedFromSource = 0
+            for app in sortedApps {
+                guard acceptedFromSource < Self.customSourcePoolCapPerSource else { break }
+                guard let item = Self.storeItem(fromSourceApp: app, source: source)
+                else { continue }
+                guard !blockedIDs.contains(item.id),
+                      !takenIDs.contains(item.id) else { continue }
+                if let bundle = item.bundleIdentifier?.lowercased(), !bundle.isEmpty,
+                   takenBundles.contains(bundle) {
+                    continue
+                }
+                desired.append(item)
+                takenIDs.insert(item.id)
+                if let bundle = item.bundleIdentifier?.lowercased(), !bundle.isEmpty {
+                    takenBundles.insert(bundle)
+                }
+                acceptedFromSource += 1
+            }
+        }
+
+        let desiredByID = Dictionary(uniqueKeysWithValues: desired.map { ($0.id, $0) })
+        // 当前批对齐（池子没变也要做：批里可能留着已被 GitHub 版
+        // 顶替或刚被屏蔽的旧源条目）。
+        hotItems = hotItems.compactMap { item in
+            guard item.isFromCustomSource else { return item }
+            return desiredByID[item.id] ?? nonSourceByID[item.id]
+        }
+
+        let currentSourceItems = hotPool.filter { $0.isFromCustomSource }
+        guard Set(currentSourceItems) != Set(desired)
+                || currentSourceItems.count != desired.count else { return }
+        for item in currentSourceItems + desired {
+            categoryCache.removeValue(forKey: item.id)
+        }
+        hotPool = (nonSourceItems + desired).sorted {
+            if $0.repo.stargazersCount != $1.repo.stargazersCount {
+                return $0.repo.stargazersCount > $1.repo.stargazersCount
+            }
+            return ($0.release.publishedAt ?? .distantPast)
+                > ($1.release.publishedAt ?? .distantPast)
+        }
+        // 直接写缓存（含池被清空的情况）：删光源后旧缓存不能在下次
+        // 启动把源条目复活；空池缓存 load 时按无缓存处理、首载同步
+        // 也会再对齐一遍，双保险。
+        HotCache.save(hotPool)
+    }
+
+    /// 把一个自定义源应用映射为热门 StoreItem。只取最新版本入池
+    /// （历史版本在详情页看：GitHub 型走仓库 Release 列表，合成型
+    /// 走源版本列表）。两条路径：
+    /// - 下载链接是 GitHub Release IPA 直链：解析真实 owner/repo/tag，
+    ///   与 AltGallery 入池同构，详情/历史/收藏监控走 GitHub 页，
+    ///   id 即仓库全名，天然与 GitHub/AltGallery 条目去重顶替；
+    /// - 非 GitHub 直链（第三方托管、网页嗅探、直链源等）：合成展示
+    ///   条目，repo.name 为应用名、fullName 为 bundleId/开发者/源名
+    ///   展示串、owner 固定 "source"，originIsSynthetic=true，
+    ///   StoreView 据此把详情路由到 SourceAppDetailView，下载直链、
+    ///   sha256 校验、源级镜像、收藏监控全部按源走，不打假仓库。
+    /// 跳过（不入池）的情况：无版本、下载链接非 http(s) 或无法解析、
+    /// 链接明确指向非 IPA 文件（zip/dmg/apk 等）。无扩展名的下载
+    /// 接口链接照常入池，资产名合成补 .ipa 后缀保证可下载展示。
+    private static func storeItem(fromSourceApp app: SourceApp,
+                                  source: SoftwareSource) -> StoreItem? {
+        guard let version = app.latestVersion else { return nil }
+        let downloadURL = version.downloadURL
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let url = URL(string: downloadURL),
+              let scheme = url.scheme?.lowercased(),
+              scheme == "http" || scheme == "https",
+              url.host != nil else { return nil }
+        let pathExtension = url.pathExtension.lowercased()
+        let nonIPAExtensions: Set<String> = [
+            "zip", "dmg", "pkg", "apk", "exe", "deb", "tar", "gz",
+            "7z", "rar", "pdf", "mp4", "mov",
+        ]
+        guard !nonIPAExtensions.contains(pathExtension) else { return nil }
+
+        let appName = nonEmpty(app.name) ?? "未命名应用"
+        let sourceName = nonEmpty(source.name) ?? "软件源"
+        let bundleID = nonEmpty(app.bundleIdentifier)
+        let date = version.date
+        let digest = DigestParser.sha256Hex(from: version.sha256)
+            .map { "sha256:" + $0 }
+        let versionLabel = nonEmpty(version.version)
+        let releaseName = [appName, versionLabel].compactMap { $0 }
+            .joined(separator: " ")
+        let description = nonEmpty(app.subtitle) ?? nonEmpty(app.descriptionText)
+        let topics = sourceCategoryTopics(category: app.category)
+
+        if let parsed = parseGitHubReleaseURL(downloadURL) {
+            let fullName = "\(parsed.owner)/\(parsed.repo)"
+            // tag 可能含中文/特殊字符，拼 Release 链接前编码（同 AltGallery）。
+            let encodedTag = parsed.tag.addingPercentEncoding(
+                withAllowedCharacters: .urlPathAllowed) ?? parsed.tag
+            let asset = GHAsset(
+                id: syntheticID("source-asset|\(source.url.lowercased())|\(app.key)|\(downloadURL)"),
+                name: parsed.fileName,
+                size: version.size ?? 0,
+                browserDownloadURL: downloadURL,
+                digest: digest,
+                downloadCount: nil,
+                updatedAt: date
+            )
+            let release = GHRelease(
+                id: syntheticID("source-release|\(source.url.lowercased())|\(app.key)|\(parsed.tag)"),
+                tagName: parsed.tag,
+                name: releaseName,
+                body: nonEmpty(version.notes) ?? nonEmpty(app.descriptionText),
+                draft: false,
+                prerelease: false,
+                publishedAt: date,
+                htmlURL: "https://github.com/\(parsed.owner)/\(parsed.repo)/releases/tag/\(encodedTag)",
+                assets: [asset]
+            )
+            let repository = GHRepository(
+                id: syntheticID("source-repo|\(fullName.lowercased())"),
+                name: parsed.repo,
+                fullName: fullName,
+                owner: GHOwner(login: parsed.owner, avatarURL: app.iconURL),
+                description: description,
+                stargazersCount: 0,
+                language: nil,
+                htmlURL: "https://github.com/\(parsed.owner)/\(parsed.repo)",
+                updatedAt: date,
+                topics: topics
+            )
+            return StoreItem(
+                repo: repository, release: release,
+                bundleIdentifier: bundleID,
+                originSourceName: sourceName,
+                originSourceURL: source.url,
+                originAppKey: app.key,
+                originIsSynthetic: false
+            )
+        }
+
+        // 合成条目：资产名优先链接文件名并确保 IPA 后缀（与源详情页
+        // SourceSynthetic 同规则），链接无可用文件名时用应用名。
+        let assetName = syntheticAssetName(downloadURL: downloadURL, appName: appName)
+        let tag = versionLabel ?? "latest"
+        let asset = GHAsset(
+            id: syntheticID("source-asset|\(source.url.lowercased())|\(app.key)|\(downloadURL)"),
+            name: assetName,
+            size: version.size ?? 0,
+            browserDownloadURL: downloadURL,
+            digest: digest,
+            downloadCount: nil,
+            updatedAt: date
+        )
+        let release = GHRelease(
+            id: syntheticID("source-release|\(source.url.lowercased())|\(app.key)|\(tag)"),
+            tagName: tag,
+            name: releaseName,
+            body: nonEmpty(version.notes) ?? nonEmpty(app.descriptionText),
+            draft: false,
+            prerelease: false,
+            publishedAt: date,
+            htmlURL: source.url,
+            assets: [asset]
+        )
+        let repository = GHRepository(
+            id: syntheticID("source-repo|\(source.url.lowercased())|\(app.key)"),
+            name: appName,
+            fullName: bundleID ?? nonEmpty(app.developerName) ?? sourceName,
+            owner: GHOwner(login: SourceTrackedID.owner, avatarURL: app.iconURL),
+            description: description,
+            stargazersCount: 0,
+            language: nil,
+            htmlURL: source.url,
+            updatedAt: date,
+            topics: topics
+        )
+        return StoreItem(
+            repo: repository, release: release,
+            bundleIdentifier: bundleID,
+            originSourceName: sourceName,
+            originSourceURL: source.url,
+            originAppKey: app.key,
+            originIsSynthetic: true
+        )
+    }
+
+    private static func nonEmpty(_ value: String?) -> String? {
+        guard let trimmed = value?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !trimmed.isEmpty else { return nil }
+        return trimmed
+    }
+
+    /// 合成资产文件名：链接文件名是 IPA 就用它；有可用名字但后缀
+    /// 不是 IPA（如无扩展名下载接口）补 .ipa；完全无名字用应用名
+    /// （斜杠/冒号替换掉，避免下载落盘路径出问题）。
+    private static func syntheticAssetName(downloadURL: String, appName: String) -> String {
+        let path = URL(string: downloadURL)?.path ?? downloadURL
+        var name = (path as NSString).lastPathComponent
+        name = name.removingPercentEncoding ?? name
+        let lower = name.lowercased()
+        if lower.hasSuffix(".ipa") || lower.hasSuffix(".tipa") {
+            let stem = String(name.dropLast(lower.hasSuffix(".tipa") ? 5 : 4))
+            if stem.contains(where: { $0.isLetter || $0.isNumber }) {
+                return name
+            }
+        }
+        if !name.isEmpty, name.contains(where: { $0.isLetter || $0.isNumber }) {
+            return name + ".ipa"
+        }
+        let fallback = appName
+            .replacingOccurrences(of: "/", with: "-")
+            .replacingOccurrences(of: ":", with: "-")
+        return (fallback.isEmpty ? "app" : fallback) + ".ipa"
     }
 
     // MARK: - 少年歌行pro推荐

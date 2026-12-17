@@ -78,6 +78,51 @@ struct StoreView: View {
         }
     }
 
+    /// 热门卡片：自定义源条目在卡片右上角标注来源源名小徽章，
+    /// 与 GitHub/AltGallery 条目区分（推荐页条目无来源标记，不显示）。
+    /// 徽章用 overlay 不占布局，卡片高度与普通条目一致、列表不跳动。
+    private func hotCard(_ item: StoreItem) -> some View {
+        StoreCard(item: item)
+            .overlay(alignment: .topTrailing) {
+                if let sourceName = item.originSourceName {
+                    Label(sourceName, systemImage: "tray.full.fill")
+                        .font(.caption2.weight(.semibold))
+                        .lineLimit(1)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(Color.teal.opacity(0.16), in: Capsule())
+                        .foregroundStyle(.teal)
+                        .padding(.top, 10)
+                        .padding(.trailing, 12)
+                        .accessibilityLabel("来自软件源 \(sourceName)")
+                }
+            }
+    }
+
+    /// 详情路由：GitHub 型条目（含下载链接是 GitHub Release 直链的
+    /// 源应用）走 GitHub 详情页；合成源条目（非 GitHub 直链）走源
+    /// 应用详情页，下载/转 LCSign/收藏监控按源走，不打假仓库。
+    /// 点开瞬间源已被删/应用已下架时回退兜底页（只展示已缓存的
+    /// 版本信息与下载直链），不崩、不进假详情。
+    @MainActor
+    @ViewBuilder
+    private func destination(for item: StoreItem) -> some View {
+        if item.needsSourceDetail,
+           let sourceURL = item.originSourceURL,
+           let appKey = item.originAppKey,
+           let source = SourceStore.shared.source(url: sourceURL),
+           let app = source.apps.first(where: { $0.key == appKey }) {
+            SourceAppDetailView(sourceURL: source.url,
+                                appKey: appKey,
+                                snapshotSource: source,
+                                snapshotApp: app)
+        } else if item.needsSourceDetail {
+            SourceOriginFallbackView(item: item)
+        } else {
+            DetailView(item: item)
+        }
+    }
+
     /// 热门分类筛选 chips：全部/工具/影音/游戏/系统/其他，下方一行分类 tips。
     /// 换一批进行中禁用切换，保证抽出的整批与选中类一致。
     private var hotCategoryChips: some View {
@@ -163,7 +208,7 @@ struct StoreView: View {
                             icon: "flame.fill",
                             title: "热门精选",
                             message: viewModel.hotCategory == .all
-                                ? "根据 GitHub 仓库热度与 AltGallery 精选随机推荐，每批 \(settings.hotPageSize) 个（可在「设置」调整为 3~10 个），点「换一批」换一组没看过的；一轮内不重复，整池看完自动开始新一轮。"
+                                ? "根据 GitHub 仓库热度、AltGallery 精选与你已启用的软件源随机推荐（源应用带来源标注），每批 \(settings.hotPageSize) 个（可在「设置」调整为 3~10 个），点「换一批」换一组没看过的；一轮内不重复，整池看完自动开始新一轮。"
                                 : "当前只看「\(viewModel.hotCategory.rawValue)」类：点「换一批」只换该类并凑满 \(settings.hotPageSize) 个，本轮看过的不会重复，该类看完一轮自动开始新一轮。",
                             colors: [.indigo, .purple]
                         )
@@ -220,11 +265,31 @@ struct StoreView: View {
                     }
                     ForEach(displayedItems) { item in
                         NavigationLink {
-                            DetailView(item: item)
+                            destination(for: item)
                         } label: {
-                            StoreCard(item: item)
+                            hotCard(item)
                         }
                         .buttonStyle(.plain)
+                        // 长按屏蔽/解除屏蔽：合成源条目详情走源应用页、
+                        // 无 GitHub 详情页的屏蔽按钮，入口统一放这里，
+                        // 保证屏蔽名单对源条目同样生效（推荐页不提供）。
+                        .contextMenu {
+                            if viewModel.track == .hot {
+                                if viewModel.blockedIDs.contains(item.id) {
+                                    Button {
+                                        viewModel.unblockHotItem(item)
+                                    } label: {
+                                        Label("解除屏蔽", systemImage: "eye")
+                                    }
+                                } else {
+                                    Button(role: .destructive) {
+                                        viewModel.blockHotItem(item)
+                                    } label: {
+                                        Label("屏蔽，不再推荐", systemImage: "eye.slash")
+                                    }
+                                }
+                            }
+                        }
                     }
                     if viewModel.track == .recommended && items.count > 10 {
                         if displayedItems.count < items.count {
@@ -262,5 +327,74 @@ struct StoreView: View {
                 await viewModel.refreshCurrent()
             }
         }
+    }
+}
+
+/// 合成源条目兜底详情：点开时来源源已被删除/停用或应用已从源中
+/// 下架，SourceStore 里查不到最新数据。只展示热门池里缓存的版本
+/// 信息与下载直链，不提供收藏监控（无源可监控），避免进假仓库详情。
+private struct SourceOriginFallbackView: View {
+    let item: StoreItem
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                HStack(spacing: 14) {
+                    RepoAvatar(urlString: item.repo.owner.avatarURL,
+                               fallbackKey: item.id, size: 64)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(item.repo.name)
+                            .font(.title2.weight(.bold))
+                        if let sourceName = item.originSourceName {
+                            Label("来自软件源 \(sourceName)",
+                                  systemImage: "tray.full.fill")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.teal)
+                        }
+                        Text("\(item.release.tagName) · \(Format.date(item.release.publishedAt))")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                }
+                if let description = item.repo.description, !description.isEmpty {
+                    Text(description)
+                        .font(.body)
+                        .foregroundStyle(.secondary)
+                }
+                Label("该应用的来源源已被删除、停用或应用已下架，以下为热门池中缓存的下载直链；重新添加该源后可恢复完整详情与更新监控。",
+                      systemImage: "exclamationmark.triangle")
+                    .font(.caption)
+                    .foregroundStyle(.orange)
+                ForEach(item.ipaAssets) { asset in
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text(asset.name)
+                            .font(.subheadline.weight(.medium))
+                            .lineLimit(2)
+                        Text(Format.fileSize(asset.size))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        if let url = URL(string: asset.browserDownloadURL) {
+                            Link(destination: url) {
+                                Label("打开下载直链", systemImage: "arrow.down.circle")
+                                    .font(.subheadline.weight(.semibold))
+                                    .frame(maxWidth: .infinity)
+                            }
+                            .buttonStyle(.borderedProminent)
+                        }
+                    }
+                    .padding(12)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Color(.secondarySystemGroupedBackground),
+                                in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                }
+            }
+            .padding()
+        }
+        .background(Color(.systemGroupedBackground))
+        .toolbarBackground(.regularMaterial, for: .tabBar)
+        .toolbarBackground(.visible, for: .tabBar)
+        .navigationTitle(item.repo.name)
+        .navigationBarTitleDisplayMode(.inline)
     }
 }

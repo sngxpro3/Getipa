@@ -453,8 +453,10 @@ struct UpdatesView: View {
             Text("Getipa 已知版本跟随当前 App 版本，通道为\(item.channel.displayName)（跟随默认通道）")
         } else if item.isSourceItem {
             // 源条目无手动确认版本（靠版本/指纹自动判定），
-            // 长按只保留恢复监控 / 取消收藏。
+            // 长按只保留恢复监控 / 取消收藏，并注明不支持手动选版本，
+            // 免得用户长按找「手动确认已装版本」却以为功能丢了。
             Text(sourceSubtitle(item))
+            Text("自定义源 App 暂不支持手动选择版本，更新由软件源的版本/文件指纹自动判定。")
             if !item.isMonitoring {
                 Button {
                     resumeMonitoring(item)

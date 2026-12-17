@@ -20,14 +20,84 @@ struct SettingsView: View {
     @State private var speedTestTask: Task<Void, Never>?
     // 通知权限 / 后台刷新状态（进页面与回前台时刷新）
     @State private var notificationStatus: UNAuthorizationStatus?
-    @State private var backgroundRefreshStatus: UIBackgroundRefreshStatus =
-        UIApplication.shared.backgroundRefreshStatus
+    @State private var backgroundRefreshStatus: UIBackgroundRefreshStatus = .available
     @Environment(\.scenePhase) private var scenePhase
 
     static var versionText: String {
         let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.3.1"
         let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "10"
         return "v\(version) (\(build))"
+    }
+
+    @ViewBuilder private var updateAndReminderSections: some View {
+                Section("更新监控") {
+                    Picker("默认发布通道", selection: $settings.defaultChannel) {
+                        ForEach(ReleaseChannel.allCases) { channel in
+                            Text(channel.displayName).tag(channel)
+                        }
+                    }
+                    Text("新收藏/下载项目默认跟随此通道检查更新：稳定只认正式版，Beta 含 alpha/beta/rc，Nightly 含开发构建。每个项目可在「更新」页长按单独切换通道。")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Button {
+                        Task { await library.checkForUpdates() }
+                    } label: {
+                        if library.isCheckingUpdates {
+                            HStack {
+                                ProgressView().controlSize(.small)
+                                Text("正在检查…")
+                            }
+                        } else {
+                            Text("立即检查全部更新")
+                        }
+                    }
+                    .disabled(library.isCheckingUpdates)
+                    if let last = library.lastCheckMessage {
+                        Text(last).font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+
+                Section("提醒") {
+                    Toggle("下载完成提醒", isOn: $settings.downloadCompleteAlertEnabled)
+                        .onChange(of: settings.downloadCompleteAlertEnabled) { enabled in
+                            if enabled {
+                                NotificationManager.requestAuthorizationIfNeeded()
+                            }
+                        }
+                    Text("开启后，下载完成时发本地通知，App 在前台时弹窗提醒；关闭后下载完成不打扰，可在「已下载」查看。通知权限未授权时只保留前台弹窗，不会反复请求权限。")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    HStack {
+                        Label("通知权限", systemImage: "bell.badge")
+                        Spacer()
+                        Text(notificationStatusText)
+                            .foregroundStyle(notificationStatusColor)
+                    }
+                    HStack {
+                        Label("后台刷新", systemImage: "arrow.triangle.2.circlepath")
+                        Spacer()
+                        Text(backgroundRefreshStatusText)
+                            .foregroundStyle(backgroundRefreshStatusColor)
+                    }
+                    Text("后台刷新可用时，Getipa 才能在后台定期检查监控项目的更新并推送通知；若显示已关闭/受限，请到系统「设置 → 通用 → 后台 App 刷新」中开启（低电量模式下也会受限）。")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Button {
+                        sendTestNotification()
+                    } label: {
+                        Label("发送测试通知", systemImage: "paperplane")
+                    }
+                    if notificationStatus == .denied {
+                        Button {
+                            if let url = URL(string: UIApplication.openSettingsURLString) {
+                                UIApplication.shared.open(url)
+                            }
+                        } label: {
+                            Label("通知已被拒绝，前往系统设置开启", systemImage: "gearshape")
+                        }
+                    }
+                }
+
     }
 
     var body: some View {
@@ -174,73 +244,7 @@ struct SettingsView: View {
                         .foregroundStyle(.secondary)
                 }
 
-                Section("更新监控") {
-                    Picker("默认发布通道", selection: $settings.defaultChannel) {
-                        ForEach(ReleaseChannel.allCases) { channel in
-                            Text(channel.displayName).tag(channel)
-                        }
-                    }
-                    Text("新收藏/下载项目默认跟随此通道检查更新：稳定只认正式版，Beta 含 alpha/beta/rc，Nightly 含开发构建。每个项目可在「更新」页长按单独切换通道。")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                    Button {
-                        Task { await library.checkForUpdates() }
-                    } label: {
-                        if library.isCheckingUpdates {
-                            HStack {
-                                ProgressView().controlSize(.small)
-                                Text("正在检查…")
-                            }
-                        } else {
-                            Text("立即检查全部更新")
-                        }
-                    }
-                    .disabled(library.isCheckingUpdates)
-                    if let last = library.lastCheckMessage {
-                        Text(last).font(.caption).foregroundStyle(.secondary)
-                    }
-                }
-
-                Section("提醒") {
-                    Toggle("下载完成提醒", isOn: $settings.downloadCompleteAlertEnabled)
-                        .onChange(of: settings.downloadCompleteAlertEnabled) { enabled in
-                            if enabled {
-                                NotificationManager.requestAuthorizationIfNeeded()
-                            }
-                        }
-                    Text("开启后，下载完成时发本地通知，App 在前台时弹窗提醒；关闭后下载完成不打扰，可在「已下载」查看。通知权限未授权时只保留前台弹窗，不会反复请求权限。")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                    HStack {
-                        Label("通知权限", systemImage: "bell.badge")
-                        Spacer()
-                        Text(notificationStatusText)
-                            .foregroundStyle(notificationStatusColor)
-                    }
-                    HStack {
-                        Label("后台刷新", systemImage: "arrow.triangle.2.circlepath")
-                        Spacer()
-                        Text(backgroundRefreshStatusText)
-                            .foregroundStyle(backgroundRefreshStatusColor)
-                    }
-                    Text("后台刷新可用时，Getipa 才能在后台定期检查监控项目的更新并推送通知；若显示已关闭/受限，请到系统「设置 → 通用 → 后台 App 刷新」中开启（低电量模式下也会受限）。")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                    Button {
-                        sendTestNotification()
-                    } label: {
-                        Label("发送测试通知", systemImage: "paperplane")
-                    }
-                    if notificationStatus == .denied {
-                        Button {
-                            if let url = URL(string: UIApplication.openSettingsURLString) {
-                                UIApplication.shared.open(url)
-                            }
-                        } label: {
-                            Label("通知已被拒绝，前往系统设置开启", systemImage: "gearshape")
-                        }
-                    }
-                }
+                updateAndReminderSections
 
                 Section("存储") {
                     HStack {
@@ -602,13 +606,13 @@ struct SettingsView: View {
     }
 
     private var notificationStatusText: String {
+        guard let notificationStatus else { return "读取中…" }
         switch notificationStatus {
         case .authorized: return "已授权"
         case .denied: return "未授权（已拒绝）"
         case .notDetermined: return "未决定"
         case .provisional: return "已授权（临时/静默）"
         case .ephemeral: return "已授权（临时）"
-        case nil: return "读取中…"
         @unknown default: return "未知"
         }
     }

@@ -572,6 +572,24 @@ enum Format {
         return "\(count)"
     }
 
+    /// 相对更新日期（v1.3.0）：今天 / 昨天 / N 天前（30 天内），
+    /// 更早显示 yyyy-MM-dd；无日期返回 nil，界面不显示。
+    static func relativeDate(_ date: Date?, now: Date = Date()) -> String? {
+        guard let date else { return nil }
+        let calendar = Calendar.current
+        let days = calendar.dateComponents(
+            [.day],
+            from: calendar.startOfDay(for: date),
+            to: calendar.startOfDay(for: now)).day ?? 0
+        switch days {
+        case ..<0: return Self.date(date)
+        case 0: return "今天"
+        case 1: return "昨天"
+        case 2...30: return "\(days) 天前"
+        default: return Self.date(date)
+        }
+    }
+
     static func date(_ date: Date?) -> String {
         guard let date else { return "未知日期" }
         let formatter = DateFormatter()

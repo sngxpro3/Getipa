@@ -19,7 +19,7 @@ struct SettingsView: View {
     @State private var speedTestTask: Task<Void, Never>?
 
     static var versionText: String {
-        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.2.0"
+        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.3.0"
         let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "10"
         return "v\(version) (\(build))"
     }

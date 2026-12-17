@@ -266,6 +266,54 @@ enum SourceMirror {
     }
 }
 
+// MARK: - 源内列表排序（v1.3.0）
+
+/// 源内应用列表排序方式，选择持久化在 UserDefaults（sourceAppSort）。
+enum SourceAppSort: String, CaseIterable {
+    case updated   // 最新更新（日期降序，默认）
+    case name      // 名称（本地化排序）
+    case size      // 大小（降序）
+
+    var label: String {
+        switch self {
+        case .updated: return "最新更新"
+        case .name: return "名称"
+        case .size: return "大小"
+        }
+    }
+
+    var icon: String {
+        switch self {
+        case .updated: return "clock.arrow.circlepath"
+        case .name: return "textformat.abc"
+        case .size: return "arrow.down.circle"
+        }
+    }
+
+    func sorted(_ apps: [SourceApp]) -> [SourceApp] {
+        switch self {
+        case .updated:
+            return apps.sorted {
+                let lhs = $0.latestVersion?.date ?? .distantPast
+                let rhs = $1.latestVersion?.date ?? .distantPast
+                if lhs != rhs { return lhs > rhs }
+                return $0.name.localizedStandardCompare($1.name) == .orderedAscending
+            }
+        case .name:
+            return apps.sorted {
+                $0.name.localizedStandardCompare($1.name) == .orderedAscending
+            }
+        case .size:
+            return apps.sorted {
+                let lhs = $0.latestVersion?.size ?? 0
+                let rhs = $1.latestVersion?.size ?? 0
+                if lhs != rhs { return lhs > rhs }
+                return $0.name.localizedStandardCompare($1.name) == .orderedAscending
+            }
+        }
+    }
+}
+
 // MARK: - 分类中文标签（v1.2.0）
 
 enum SourceCategory {
@@ -467,7 +515,7 @@ enum SourceLink {
 // MARK: - 源服务（预览 / 刷新 / 指纹）
 
 enum SourceService {
-    private static let userAgent = "Getipa/1.2.0 (iOS)"
+    private static let userAgent = "Getipa/1.3.0 (iOS)"
     private static let maxResponseBytes = 5 * 1024 * 1024
     private static let maxWebApps = 50
     private static let headConcurrency = 4

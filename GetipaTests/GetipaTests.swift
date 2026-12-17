@@ -182,4 +182,34 @@ final class GetipaTests: XCTestCase {
             latestTag: "v1.0.8", currentTag: "v1.0.7",
             skippedTag: nil, snoozedTag: "v1.0.8", snoozedDay: "2026-12-14", today: today))
     }
+
+    // MARK: - 相对日期与源内排序（v1.3.0）
+
+    func testRelativeDate() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        XCTAssertNil(Format.relativeDate(nil, now: now))
+        XCTAssertEqual(Format.relativeDate(now, now: now), "今天")
+        XCTAssertEqual(Format.relativeDate(now.addingTimeInterval(-86_400), now: now), "昨天")
+        XCTAssertEqual(Format.relativeDate(now.addingTimeInterval(-5 * 86_400), now: now), "5 天前")
+        XCTAssertEqual(Format.relativeDate(now.addingTimeInterval(-60 * 86_400), now: now),
+                       Format.date(now.addingTimeInterval(-60 * 86_400)))
+    }
+
+    func testSourceAppSort() {
+        func app(_ name: String, daysAgo: Double?, size: Int64?) -> SourceApp {
+            SourceApp(key: name, name: name, versions: [SourceVersion(
+                version: "1.0",
+                date: daysAgo.map { Date(timeIntervalSince1970: 1_800_000_000 - $0 * 86_400) },
+                downloadURL: "https://example.com/\(name).ipa", size: size)])
+        }
+        let apps = [app("Beta", daysAgo: 10, size: 300),
+                    app("alpha", daysAgo: 1, size: 100),
+                    app("Gamma", daysAgo: nil, size: 200)]
+        XCTAssertEqual(SourceAppSort.updated.sorted(apps).map(\.name),
+                       ["alpha", "Beta", "Gamma"])
+        XCTAssertEqual(SourceAppSort.name.sorted(apps).map(\.name),
+                       ["alpha", "Beta", "Gamma"])
+        XCTAssertEqual(SourceAppSort.size.sorted(apps).map(\.name),
+                       ["Beta", "Gamma", "alpha"])
+    }
 }

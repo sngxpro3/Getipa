@@ -680,6 +680,11 @@ struct SourceAppsView: View {
     @State private var searchText = ""
     /// 选中的分类原始值；nil = 全部。
     @State private var selectedCategory: String?
+    /// 源公告是否展开全部；默认折叠只显示最新 3 条，避免公告过长挡住应用列表。
+    @State private var newsExpanded = false
+    /// 源内列表排序（v1.3.0），选择持久化。
+    @AppStorage("sourceAppSort") private var sortRaw = SourceAppSort.updated.rawValue
+    private var sort: SourceAppSort { SourceAppSort(rawValue: sortRaw) ?? .updated }
 
     private var source: SoftwareSource? {
         store.source(url: sourceURL)
@@ -721,7 +726,7 @@ struct SourceAppsView: View {
     private func filteredApps(_ source: SoftwareSource) -> [SourceApp] {
         let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
             .lowercased()
-        return source.apps.filter { app in
+        return sort.sorted(source.apps.filter { app in
             if let selectedCategory, app.category != selectedCategory {
                 return false
             }
@@ -729,12 +734,12 @@ struct SourceAppsView: View {
             let haystack = [app.name, app.subtitle ?? "", app.developerName ?? ""]
                 .joined(separator: " ").lowercased()
             return haystack.contains(query)
-        }
+        })
     }
 
     private func appList(_ source: SoftwareSource) -> some View {
         let filtered = filteredApps(source)
-        let featured = source.apps.filter { $0.isFeatured }
+        let featured = sort.sorted(source.apps.filter { $0.isFeatured })
         let showFeatured = searchText.trimmingCharacters(in: .whitespaces).isEmpty
             && selectedCategory == nil && !featured.isEmpty
         return List {
@@ -791,14 +796,46 @@ struct SourceAppsView: View {
         .refreshable {
             await store.refresh(source)
         }
+        // 分类 chips + 排序菜单吸顶：滚动时始终可见，选分类后应用变化就在眼前。
+        .safeAreaInset(edge: .top, spacing: 0) {
+            HStack(spacing: 8) {
+                if categories(source).count > 1 {
+                    categoryChips(source)
+                } else {
+                    Spacer(minLength: 0)
+                }
+                sortMenu
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 8)
+            .background(.regularMaterial)
+        }
     }
 
     /// 源公告（news）：标题 / 日期 / 图片，点击打开链接（页面链接不套镜像）。
+    /// 默认只显示最新 3 条，点「展开全部公告」才展开（最多 10 条）。
     @ViewBuilder
     private func newsSection(_ source: SoftwareSource) -> some View {
         Section {
-            ForEach(source.news.prefix(10)) { item in
+            ForEach(source.news.prefix(newsExpanded ? 10 : 3)) { item in
                 newsRow(item, source: source)
+            }
+            if source.news.count > 3 {
+                Button {
+                    withAnimation(.easeInOut(duration: 0.25)) {
+                        newsExpanded.toggle()
+                    }
+                } label: {
+                    HStack(spacing: 4) {
+                        Text(newsExpanded
+                             ? "收起公告"
+                             : "展开全部公告（共 \(min(source.news.count, 10)) 条）")
+                        Image(systemName: newsExpanded
+                              ? "chevron.up" : "chevron.down")
+                            .font(.caption.weight(.semibold))
+                    }
+                    .font(.subheadline.weight(.medium))
+                }
             }
         } header: {
             Text("源公告")
@@ -852,6 +889,36 @@ struct SourceAppsView: View {
         }
     }
 
+    /// 排序菜单（v1.3.0）：最新更新 / 名称 / 大小，与搜索、分类叠加。
+    private var sortMenu: some View {
+        Menu {
+            ForEach(SourceAppSort.allCases, id: \.rawValue) { option in
+                Button {
+                    withAnimation(.easeInOut(duration: 0.25)) {
+                        sortRaw = option.rawValue
+                    }
+                } label: {
+                    if option == sort {
+                        Label(option.label, systemImage: "checkmark")
+                    } else {
+                        Label(option.label, systemImage: option.icon)
+                    }
+                }
+            }
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: "arrow.up.arrow.down")
+                Text(sort.label)
+            }
+            .font(.caption.weight(.semibold))
+            .padding(.horizontal, 10)
+            .padding(.vertical, 5)
+            .background(Color.secondary.opacity(0.15), in: Capsule())
+            .foregroundStyle(.primary)
+        }
+        .accessibilityLabel("排序方式：\(sort.label)")
+    }
+
     /// 分类 chips（动态生成，含「全部」）。
     @ViewBuilder
     private func categoryChips(_ source: SoftwareSource) -> some View {
@@ -861,12 +928,19 @@ struct SourceAppsView: View {
                 HStack(spacing: 8) {
                     chip(title: "全部", count: source.apps.count,
                          selected: selectedCategory == nil) {
-                        selectedCategory = nil
+                        withAnimation(.easeInOut(duration: 0.25)) {
+                            selectedCategory = nil
+                            // 选分类时自动收起公告，视线直接落到应用列表。
+                            newsExpanded = false
+                        }
                     }
                     ForEach(cats, id: \.raw) { cat in
                         chip(title: SourceCategory.label(cat.raw), count: cat.count,
                              selected: selectedCategory == cat.raw) {
-                            selectedCategory = selectedCategory == cat.raw ? nil : cat.raw
+                            withAnimation(.easeInOut(duration: 0.25)) {
+                                selectedCategory = selectedCategory == cat.raw ? nil : cat.raw
+                                newsExpanded = false
+                            }
                         }
                     }
                 }
@@ -964,7 +1038,7 @@ struct SourceAppsView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
-            categoryChips(source)
+            // 分类 chips 已移到列表顶部吸顶（safeAreaInset），此处不再重复。
         }
         .padding(.vertical, 4)
     }
@@ -986,6 +1060,9 @@ struct SourceAppsView: View {
                 HStack(spacing: 6) {
                     if let latest = app.latestVersion {
                         Badge(text: latest.displayVersion, color: .indigo)
+                        if let updated = Format.relativeDate(latest.date) {
+                            Badge(text: "\(updated)更新", color: .gray)
+                        }
                         if let size = latest.size, size > 0 {
                             Badge(text: Format.fileSize(size), color: .teal)
                         }

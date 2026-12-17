@@ -179,9 +179,11 @@ struct StoreCard: View {
                     }
                 }
                 Spacer()
-                Text(Format.date(item.release.publishedAt))
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
+                if let updated = Format.relativeDate(item.release.publishedAt) {
+                    Text("\(updated)更新")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
             }
         }
         .padding(14)

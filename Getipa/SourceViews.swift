@@ -149,12 +149,24 @@ struct SourcesView: View {
         .task {
             await loadFeatured()
         }
-        .navigationDestination(item: $featuredDetail) { item in
-            SourceAppsView(sourceURL: item.source.url,
-                           snapshotSource: item.source,
-                           featuredNote: item.note,
-                           featuredCategory: item.category)
-        }
+        .background(
+            // iOS 16 兼容：navigationDestination(item:) 是 iOS 17 API，
+            // 用隐藏 NavigationLink(isActive:) 等价实现。
+            NavigationLink(
+                isActive: Binding(
+                    get: { featuredDetail != nil },
+                    set: { if !$0 { featuredDetail = nil } }
+                )
+            ) {
+                if let item = featuredDetail {
+                    SourceAppsView(sourceURL: item.source.url,
+                                   snapshotSource: item.source,
+                                   featuredNote: item.note,
+                                   featuredCategory: item.category)
+                }
+            } label: { EmptyView() }
+            .hidden()
+        )
         .alert("无法打开推荐源", isPresented: Binding(
             get: { featuredError != nil },
             set: { if !$0 { featuredError = nil } }

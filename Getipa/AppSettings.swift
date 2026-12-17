@@ -64,15 +64,17 @@ final class AppSettings: ObservableObject {
             .flatMap(ReleaseChannel.init(rawValue:)) {
             defaultChannel = savedChannel
             // 两处存储不一致时以 defaultChannel 为准并回写同步。
-            includePrerelease = savedChannel != .stable
-            if includePrerelease != savedIncludePrerelease {
-                UserDefaults.standard.set(includePrerelease, forKey: "includePrerelease")
+            let include = savedChannel != .stable
+            includePrerelease = include
+            if include != savedIncludePrerelease {
+                UserDefaults.standard.set(include, forKey: "includePrerelease")
             }
         } else {
             // 首次升级到 v1.3.1：旧开关开 → 新项目默认 Beta，关 → 稳定。
             includePrerelease = savedIncludePrerelease
-            defaultChannel = savedIncludePrerelease ? .beta : .stable
-            UserDefaults.standard.set(defaultChannel.rawValue,
+            let channel: ReleaseChannel = savedIncludePrerelease ? .beta : .stable
+            defaultChannel = channel
+            UserDefaults.standard.set(channel.rawValue,
                                       forKey: "defaultReleaseChannel")
         }
         mirrorEnabled = UserDefaults.standard.bool(forKey: "mirrorEnabled")

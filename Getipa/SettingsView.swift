@@ -100,38 +100,7 @@ struct SettingsView: View {
 
     }
 
-    var body: some View {
-        NavigationStack {
-            Form {
-                Section("GitHub Token（可选）") {
-                    if settings.hasToken {
-                        Label("已设置 Token，API 额度为每小时 5000 次", systemImage: "checkmark.shield.fill")
-                            .foregroundStyle(.green)
-                        Button("删除 Token", role: .destructive) {
-                            settings.deleteToken()
-                            message = "Token 已删除。"
-                        }
-                    } else {
-                        Text("未登录时 GitHub API 每小时只有 60 次，商店筛选和更新检查容易受限。填入你自己的 GitHub Token（只需公开仓库只读权限）可提高到每小时 5000 次。Token 只存在本机钥匙串，不会上传。")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                        SecureField("粘贴 GitHub Token", text: $tokenInput)
-                            .textInputAutocapitalization(.never)
-                            .autocorrectionDisabled()
-                        Button("保存 Token") {
-                            settings.saveToken(tokenInput)
-                            tokenInput = ""
-                            message = settings.hasToken ? "Token 已保存到钥匙串。" : "Token 为空，未保存。"
-                        }
-                        .disabled(tokenInput.trimmingCharacters(in: .whitespaces).isEmpty)
-                    }
-                    NavigationLink {
-                        TokenTutorialView()
-                    } label: {
-                        Label("点击查看教程", systemImage: "book.pages")
-                    }
-                }
-
+    @ViewBuilder private var mirrorSection: some View {
                 Section("下载镜像") {
                     Toggle("启用下载镜像", isOn: $settings.mirrorEnabled)
                     if settings.mirrorEnabled {
@@ -227,6 +196,112 @@ struct SettingsView: View {
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
+    }
+
+    @ViewBuilder private var followSection: some View {
+                Section("关注与来源") {
+                    VStack(spacing: 10) {
+                        Text("扫码关注公众号")
+                            .font(.subheadline.weight(.semibold))
+                        Image("WeChatQR")
+                            .resizable()
+                            .scaledToFit()
+                            .frame(width: 200)
+                            .background(Color.white)
+                            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                            .contextMenu {
+                                Button {
+                                    saveQRCodeToPhotos()
+                                } label: {
+                                    Label("保存到相册", systemImage: "square.and.arrow.down")
+                                }
+                            }
+                        Text("长按二维码可保存到相册，再到微信扫一扫识别关注「少年歌行 Pro」。")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .multilineTextAlignment(.center)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 6)
+                    Button {
+                        openTelegramChannel()
+                    } label: {
+                        HStack(spacing: 12) {
+                            Image(systemName: "paperplane.fill")
+                                .font(.title3)
+                                .foregroundStyle(.white)
+                                .frame(width: 44, height: 44)
+                                .background(Circle().fill(Color(red: 0.15, green: 0.65, blue: 0.95)))
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("少年歌行频道")
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(.primary)
+                                Text("Telegram 频道 @sngxpost · 新 IPA 与更新第一时间发布")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                    .multilineTextAlignment(.leading)
+                            }
+                            Spacer()
+                            Text("一键关注")
+                                .font(.caption.weight(.semibold))
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 5)
+                                .background(Color(red: 0.15, green: 0.65, blue: 0.95).opacity(0.15),
+                                            in: Capsule())
+                                .foregroundStyle(Color(red: 0.1, green: 0.55, blue: 0.85))
+                        }
+                        .padding(.vertical, 4)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    Link(destination: URL(string: "https://github.com/sngxpro3/Getipa")!) {
+                        HStack {
+                            Label("GitHub 仓库", systemImage: "chevron.left.forwardslash.chevron.right")
+                            Spacer()
+                            Text("sngxpro3/Getipa")
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                            Image(systemName: "arrow.up.right.square")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                }
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("GitHub Token（可选）") {
+                    if settings.hasToken {
+                        Label("已设置 Token，API 额度为每小时 5000 次", systemImage: "checkmark.shield.fill")
+                            .foregroundStyle(.green)
+                        Button("删除 Token", role: .destructive) {
+                            settings.deleteToken()
+                            message = "Token 已删除。"
+                        }
+                    } else {
+                        Text("未登录时 GitHub API 每小时只有 60 次，商店筛选和更新检查容易受限。填入你自己的 GitHub Token（只需公开仓库只读权限）可提高到每小时 5000 次。Token 只存在本机钥匙串，不会上传。")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        SecureField("粘贴 GitHub Token", text: $tokenInput)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                        Button("保存 Token") {
+                            settings.saveToken(tokenInput)
+                            tokenInput = ""
+                            message = settings.hasToken ? "Token 已保存到钥匙串。" : "Token 为空，未保存。"
+                        }
+                        .disabled(tokenInput.trimmingCharacters(in: .whitespaces).isEmpty)
+                    }
+                    NavigationLink {
+                        TokenTutorialView()
+                    } label: {
+                        Label("点击查看教程", systemImage: "book.pages")
+                    }
+                }
+
+                mirrorSection
 
                 Section("热门精选") {
                     Stepper("每页显示条数：\(settings.hotPageSize) 条",
@@ -323,74 +398,7 @@ struct SettingsView: View {
                         .foregroundStyle(.secondary)
                 }
 
-                Section("关注与来源") {
-                    VStack(spacing: 10) {
-                        Text("扫码关注公众号")
-                            .font(.subheadline.weight(.semibold))
-                        Image("WeChatQR")
-                            .resizable()
-                            .scaledToFit()
-                            .frame(width: 200)
-                            .background(Color.white)
-                            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-                            .contextMenu {
-                                Button {
-                                    saveQRCodeToPhotos()
-                                } label: {
-                                    Label("保存到相册", systemImage: "square.and.arrow.down")
-                                }
-                            }
-                        Text("长按二维码可保存到相册，再到微信扫一扫识别关注「少年歌行 Pro」。")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .multilineTextAlignment(.center)
-                    }
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 6)
-                    Button {
-                        openTelegramChannel()
-                    } label: {
-                        HStack(spacing: 12) {
-                            Image(systemName: "paperplane.fill")
-                                .font(.title3)
-                                .foregroundStyle(.white)
-                                .frame(width: 44, height: 44)
-                                .background(Circle().fill(Color(red: 0.15, green: 0.65, blue: 0.95)))
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text("少年歌行频道")
-                                    .font(.subheadline.weight(.semibold))
-                                    .foregroundStyle(.primary)
-                                Text("Telegram 频道 @sngxpost · 新 IPA 与更新第一时间发布")
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                                    .multilineTextAlignment(.leading)
-                            }
-                            Spacer()
-                            Text("一键关注")
-                                .font(.caption.weight(.semibold))
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 5)
-                                .background(Color(red: 0.15, green: 0.65, blue: 0.95).opacity(0.15),
-                                            in: Capsule())
-                                .foregroundStyle(Color(red: 0.1, green: 0.55, blue: 0.85))
-                        }
-                        .padding(.vertical, 4)
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    Link(destination: URL(string: "https://github.com/sngxpro3/Getipa")!) {
-                        HStack {
-                            Label("GitHub 仓库", systemImage: "chevron.left.forwardslash.chevron.right")
-                            Spacer()
-                            Text("sngxpro3/Getipa")
-                                .font(.subheadline)
-                                .foregroundStyle(.secondary)
-                            Image(systemName: "arrow.up.right.square")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-                }
+                followSection
 
                 Section {
                     VStack(spacing: 4) {

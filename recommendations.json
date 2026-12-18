@@ -9,6 +9,13 @@
       "order": 1
     },
     {
+      "owner": "LinkPass888",
+      "repo": "Fila",
+      "note": "免越狱文件管理器：整理/搜索、SMB、应用浏览、文本与 Mach-O 编辑、压缩包、WebDAV 共享、属性与防删；三模式沙盒逃逸（worse_query/hotd0g 自动回退）、blobswap token、bundle id 搜索。需 iOS 18+，三扩展同一 App Group。",
+      "category": "文件管理",
+      "order": 2
+    },
+    {
       "owner": "blackpaw-studio",
       "repo": "appwright",
       "note": "在 iPhone 上写并编译 SwiftUI 应用：内置真 Swift 编译器本机编译、独立运行，崩溃只崩子应用；可加桌面、换图标、导出 IPA、引 GitHub Swift 包；可选 AI Agent（自带 Anthropic/OpenAI/DeepSeek/OpenRouter 或本地模型 Key）自动写码、编译、看报错自修复。需 iOS 17+（iOS 27 适配最佳）、SideStore/AltStore Classic 安装（勿装进 LiveContainer）、自备签名证书，首次需下约 309MB iOS SDK。",

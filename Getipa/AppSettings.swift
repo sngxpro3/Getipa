@@ -168,15 +168,23 @@ enum DisplayMirror {
     }
 
     /// 按候选顺序拉取，任一成功（HTTP 200）即返回；全失败抛最后一个错误。
+    /// cacheBust（v1.3.6）：推荐/推送源/桌宠清单等远程列表加时间戳
+    /// 查询 + no-cache 头，绕镜像/CDN 旧缓存，推送后刷新即见。
     static func data(from urlString: String,
-                     timeout: TimeInterval = 12) async throws -> Data {
+                     timeout: TimeInterval = 12,
+                     cacheBust: Bool = false) async throws -> Data {
         var lastError: Error = URLError(.badURL)
         for candidate in candidates(for: urlString) {
+            let candidate = cacheBust ? Self.busted(candidate) : candidate
             guard let url = URL(string: candidate) else { continue }
             var request = URLRequest(url: url)
             request.timeoutInterval = timeout
             request.cachePolicy = .reloadIgnoringLocalCacheData
-            request.setValue("Getipa/1.3.5 (iOS)", forHTTPHeaderField: "User-Agent")
+            if cacheBust {
+                request.setValue("no-cache", forHTTPHeaderField: "Cache-Control")
+                request.setValue("no-cache", forHTTPHeaderField: "Pragma")
+            }
+            request.setValue("Getipa/1.3.6 (iOS)", forHTTPHeaderField: "User-Agent")
             do {
                 let (data, response) = try await URLSession.shared.data(for: request)
                 if let http = response as? HTTPURLResponse, http.statusCode == 200 {
@@ -191,6 +199,11 @@ enum DisplayMirror {
         }
         throw lastError
     }
+
+    private static func busted(_ urlString: String) -> String {
+        let stamp = Int(Date().timeIntervalSince1970)
+        return urlString + (urlString.contains("?") ? "&" : "?") + "_t=\(stamp)"
+    }
 }
 
 /// 自带可选下载镜像前缀示例（设置页点选自动填入）。
@@ -202,7 +215,7 @@ enum DisplayMirror {
 enum MirrorExamples {
     static let prefixes: [String] = [
         "https://gh-proxy.com/",
-        "https://gh.noki.icu/",
+        "https://ghproxy.net/",
         "https://gh-proxy.org/",
     ]
 }

@@ -32,8 +32,8 @@ struct SettingsView: View {
     @Environment(\.scenePhase) private var scenePhase
 
     static var versionText: String {
-        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.3.5"
-        let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "18"
+        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.3.6"
+        let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "19"
         return "v\(version) (\(build))"
     }
 
@@ -329,6 +329,18 @@ struct SettingsView: View {
                     Text("在项目详情页点屏蔽按钮后，该项目永不主动出现在热门精选（手动搜索仍可搜到），可在此解除屏蔽。")
                         .font(.caption)
                         .foregroundStyle(.secondary)
+                }
+
+                Section("桌宠") {
+                    NavigationLink {
+                        PetSettingsView()
+                    } label: {
+                        Label("桌宠形象与开关", systemImage: "pawprint.fill")
+                    }
+                    Text("默认开启粉龙女·桃桃陪伴；可更换五套形象（预览免下载，点选才下载素材包）或关闭，关闭后不会自动开启。")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
 
                 updateAndReminderSections

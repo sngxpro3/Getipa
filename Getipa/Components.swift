@@ -590,7 +590,7 @@ enum IPAInfoParser {
 
 /// 最小 ZIP 条目读取器：EOCD（含 ZIP64）-> 中央目录 -> 按偏移读条目数据。
 /// 全程 FileHandle seek 读片段；任一偏移/长度越界即返回 nil。
-private final class ZipEntryReader {
+final class ZipEntryReader {
     struct Entry {
         let name: String
         let method: UInt16

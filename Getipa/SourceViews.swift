@@ -1810,9 +1810,11 @@ struct SourceAppsView: View {
                 Text("少年歌行随机推送 · 点开即用 · 随时轮换，长期使用请添加至自定义源")
                     .font(.caption2)
                     .foregroundStyle(.orange.opacity(0.85))
+                    .fixedSize(horizontal: false, vertical: true)
                 Text("添加前会解析预览并做信任确认；未添加时可先浏览下载，不监控更新。")
                     .font(.caption2)
                     .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)

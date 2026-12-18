@@ -10,6 +10,8 @@ struct UpdatesView: View {
     @State private var versionCandidate: TrackedItem?
     /// 顶部分段：更新 / 收藏（不新增 tab）。
     @State private var segment: Segment = .updates
+    /// 远程推送源清单（v1.3.6 动态跳转解析用，进页拉取，防缓存）。
+    @State private var featuredSources: [FeaturedSource] = []
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.verticalSizeClass) private var verticalSizeClass
 
@@ -39,6 +41,11 @@ struct UpdatesView: View {
                 .pickerStyle(.segmented)
                 .padding(.horizontal)
                 .padding(.vertical, 10)
+                .task {
+                    if let fetched = await FeaturedSourcesService.fetch() {
+                        featuredSources = fetched
+                    }
+                }
 
                 Group {
                 if segment == .favorites {
@@ -410,6 +417,14 @@ struct UpdatesView: View {
     /// 整行点击进详情（背景链接，行内按钮与左滑不受影响）：
     /// GitHub 条目进仓库版本下载详情；源条目进源应用详情，
     /// 源已删除/应用已不在源里时行不可点（副标题会提示源已删除）。
+    /// 动态跳转解析（v1.3.6）：自定义源优先（添加为我的源后自动
+    /// 跟随）→ 推送源卡（未添加时解析临时源进详情）→ 皆无不可点。
+    private func featuredMatch(_ item: TrackedItem) -> FeaturedSource? {
+        guard let sourceURL = item.sourceURL else { return nil }
+        let target = (SourceLink.unwrap(sourceURL) ?? sourceURL).lowercased()
+        return featuredSources.first { $0.id == target }
+    }
+
     @ViewBuilder
     private func detailLink(_ item: TrackedItem) -> some View {
         if item.isSourceItem {
@@ -421,6 +436,16 @@ struct UpdatesView: View {
                                         appKey: appKey,
                                         snapshotSource: source,
                                         snapshotApp: app)
+                } label: {
+                    Color.clear
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .contentShape(Rectangle())
+                }
+                .opacity(0)
+            } else if let featured = featuredMatch(item),
+                      let appKey = item.sourceAppKey {
+                NavigationLink {
+                    FeaturedJumpView(featured: featured, appKey: appKey)
                 } label: {
                     Color.clear
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -445,6 +470,7 @@ struct UpdatesView: View {
             return false
         }
         return sourceStore.app(sourceURL: sourceURL, key: appKey) != nil
+            || featuredMatch(item) != nil
     }
 
     private func knownVersionText(_ item: TrackedItem) -> String {
@@ -462,8 +488,10 @@ struct UpdatesView: View {
         if let sourceURL = item.sourceURL,
            let source = sourceStore.source(url: sourceURL) {
             sourceName = source.name
+        } else if let featured = featuredMatch(item) {
+            sourceName = "推送源 · \(featured.name)"
         } else {
-            sourceName = "软件源已删除"
+            sourceName = "源未安装到本地"
         }
         return "\(sourceName) · 已知 \(knownVersionText(item))，最新 \(latestVersionText(item))"
     }
@@ -675,6 +703,57 @@ struct ManualVersionPickerView: View {
         } catch {
             errorMessage = (error as? LocalizedError)?.errorDescription
                 ?? error.localizedDescription
+        }
+    }
+}
+
+
+/// 推送源动态跳转落点（v1.3.6）：未添加为自定义源的监控条目，
+/// 点击先解析推送源为临时源，再进对应应用详情（找不到应用则
+/// 进源应用列表）；详情里可一键添加为我的源，之后跳转自动跟随。
+struct FeaturedJumpView: View {
+    let featured: FeaturedSource
+    let appKey: String
+    @State private var resolved: SoftwareSource?
+    @State private var errorMessage: String?
+
+    var body: some View {
+        Group {
+            if let source = resolved {
+                if let app = source.apps.first(where: { $0.key == appKey }) {
+                    SourceAppDetailView(sourceURL: source.url,
+                                        appKey: appKey,
+                                        snapshotSource: source,
+                                        snapshotApp: app)
+                } else {
+                    SourceAppsView(sourceURL: source.url,
+                                   snapshotSource: source,
+                                   featuredNote: featured.note,
+                                   featuredCategory: featured.category)
+                }
+            } else if let errorMessage {
+                EmptyStateView(icon: "exclamationmark.triangle",
+                               title: "推送源打开失败",
+                               message: errorMessage)
+            } else {
+                VStack(spacing: 12) {
+                    ProgressView()
+                    Text("正在打开推送源…")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        }
+        .task {
+            guard resolved == nil, errorMessage == nil else { return }
+            do {
+                resolved = try await SourceService.preview(
+                    urlString: featured.url).source
+            } catch {
+                errorMessage = (error as? LocalizedError)?.errorDescription
+                    ?? error.localizedDescription
+            }
         }
     }
 }

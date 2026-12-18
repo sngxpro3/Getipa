@@ -17,12 +17,16 @@ struct ContentView: View {
     }
 
     var body: some View {
-        Group {
-            if isWide {
-                wideBody
-            } else {
-                tabBody
+        ZStack {
+            Group {
+                if isWide {
+                    wideBody
+                } else {
+                    tabBody
+                }
             }
+            // 桌宠悬浮层（v1.3.6）：命中区只含宠物本体，不挡页面。
+            PetOverlayView()
         }
         .task {
             // 打开 App 时检查一次更新（含 Getipa 自身新版弹窗判定）。

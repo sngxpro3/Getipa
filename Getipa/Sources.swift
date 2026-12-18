@@ -456,7 +456,7 @@ enum FeaturedSourcesService {
         do {
             // 展示加速：镜像优先、失败回退直连（v1.3.5）。
             let data = try await DisplayMirror.data(from: remoteURL.absoluteString,
-                                                    timeout: 15)
+                                                    timeout: 15, cacheBust: true)
             let payload = try JSONDecoder().decode(FeaturedSourcesPayload.self, from: data)
             return validated(payload.sources ?? [])
         } catch {
@@ -757,7 +757,7 @@ enum SourceLink {
 // MARK: - 源服务（预览 / 刷新 / 指纹）
 
 enum SourceService {
-    private static let userAgent = "Getipa/1.3.5 (iOS)"
+    private static let userAgent = "Getipa/1.3.6 (iOS)"
     private static let maxResponseBytes = 5 * 1024 * 1024
     private static let maxWebApps = 50
     private static let headConcurrency = 4

@@ -2,6 +2,25 @@ import SwiftUI
 import Compression
 import UIKit
 
+/// 宽屏判定（v1.3.4 iPhone Duo / iPad 适配）：宽高双 regular 才算宽屏
+/// （Duo 内屏 / iPad）；普通 iPhone 竖屏（compact 宽）与 iPhone 横屏
+/// （regular 宽 / compact 高）都不触发，界面与此前完全一致。
+enum AdaptiveLayout {
+    static func isWide(horizontal: UserInterfaceSizeClass?,
+                       vertical: UserInterfaceSizeClass?) -> Bool {
+        horizontal == .regular && vertical == .regular
+    }
+}
+
+extension Array {
+    /// 两两分组，供宽屏双列排布（奇数个时最后一组只有一个）。
+    func pairs() -> [[Element]] {
+        stride(from: 0, to: count, by: 2).map {
+            Array(self[$0..<Swift.min($0 + 2, count)])
+        }
+    }
+}
+
 /// 彩色卡片配色：按仓库名稳定取色。
 enum CardPalette {
     static let gradients: [[Color]] = [

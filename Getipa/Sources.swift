@@ -444,7 +444,7 @@ enum FeaturedSourcesService {
     /// 不因一次抖动把已展示的金卡清空。
     static func fetch() async -> [FeaturedSource]? {
         var request = URLRequest(url: remoteURL)
-        request.setValue("Getipa/1.3.3 (iOS)", forHTTPHeaderField: "User-Agent")
+        request.setValue("Getipa/1.3.4 (iOS)", forHTTPHeaderField: "User-Agent")
         request.timeoutInterval = 15
         request.cachePolicy = .reloadIgnoringLocalCacheData
         do {
@@ -694,7 +694,7 @@ enum SourceLink {
 // MARK: - 源服务（预览 / 刷新 / 指纹）
 
 enum SourceService {
-    private static let userAgent = "Getipa/1.3.3 (iOS)"
+    private static let userAgent = "Getipa/1.3.4 (iOS)"
     private static let maxResponseBytes = 5 * 1024 * 1024
     private static let maxWebApps = 50
     private static let headConcurrency = 4

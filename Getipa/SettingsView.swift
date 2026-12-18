@@ -10,6 +10,14 @@ struct SettingsView: View {
     @State private var showClearConfirm = false
     @State private var clearConfirmInput = ""
     @State private var message: String?
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
+
+    /// 宽高双 regular（Duo 内屏 / iPad）表单限宽居中；窄屏原样全宽。
+    private var isWide: Bool {
+        AdaptiveLayout.isWide(horizontal: horizontalSizeClass,
+                              vertical: verticalSizeClass)
+    }
     // 备份导出/导入
     @State private var backupShareItem: ShareItem?
     @State private var showBackupImporter = false
@@ -24,8 +32,8 @@ struct SettingsView: View {
     @Environment(\.scenePhase) private var scenePhase
 
     static var versionText: String {
-        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.3.3"
-        let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "10"
+        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.3.4"
+        let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "17"
         return "v\(version) (\(build))"
     }
 
@@ -412,6 +420,9 @@ struct SettingsView: View {
                     .listRowBackground(Color.clear)
                 }
             }
+            .frame(maxWidth: isWide ? 820 : .infinity)
+            .frame(maxWidth: .infinity)
+            .background(Color(.systemGroupedBackground))
             .navigationTitle("设置")
             .onAppear { refreshNotificationAndBackgroundStatus() }
             .onChange(of: scenePhase) { phase in

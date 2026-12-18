@@ -10,6 +10,14 @@ struct UpdatesView: View {
     @State private var versionCandidate: TrackedItem?
     /// 顶部分段：更新 / 收藏（不新增 tab）。
     @State private var segment: Segment = .updates
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
+
+    /// 宽高双 regular（Duo 内屏 / iPad）双列；窄屏单列原样。
+    private var isWide: Bool {
+        AdaptiveLayout.isWide(horizontal: horizontalSizeClass,
+                              vertical: verticalSizeClass)
+    }
 
     enum Segment: String, CaseIterable, Identifiable {
         case updates = "更新"
@@ -58,12 +66,45 @@ struct UpdatesView: View {
                         }
                         if !library.updatesAvailable.isEmpty {
                             Section("有更新（\(library.updatesAvailable.count)）") {
-                                ForEach(library.updatesAvailable) { item in
-                                    updateRow(item)
+                                if isWide {
+                                    ForEach(Array(library.updatesAvailable.pairs().enumerated()),
+                                            id: \.offset) { _, pair in
+                                        HStack(alignment: .top, spacing: 14) {
+                                            ForEach(pair) { item in
+                                                updateRow(item)
+                                                    .frame(maxWidth: .infinity,
+                                                           alignment: .top)
+                                            }
+                                            if pair.count == 1 {
+                                                Color.clear
+                                                    .frame(maxWidth: .infinity)
+                                            }
+                                        }
+                                    }
+                                } else {
+                                    ForEach(library.updatesAvailable) { item in
+                                        updateRow(item)
+                                    }
                                 }
                             }
                         }
                         Section("全部监控（\(library.monitoredItems.count)）") {
+                            if isWide {
+                                ForEach(Array(library.monitoredItems.pairs().enumerated()),
+                                        id: \.offset) { _, pair in
+                                    HStack(alignment: .top, spacing: 14) {
+                                        ForEach(pair) { item in
+                                            trackedRow(item)
+                                                .frame(maxWidth: .infinity,
+                                                       alignment: .top)
+                                        }
+                                        if pair.count == 1 {
+                                            Color.clear
+                                                .frame(maxWidth: .infinity)
+                                        }
+                                    }
+                                }
+                            } else {
                             ForEach(library.monitoredItems) { item in
                                 trackedRow(item)
                                     .swipeActions(edge: .trailing) {
@@ -87,6 +128,7 @@ struct UpdatesView: View {
                                             .tint(item.isPaused ? .green : .orange)
                                         }
                                     }
+                            }
                             }
                         }
                     }
@@ -158,6 +200,21 @@ struct UpdatesView: View {
         } else {
             List {
                 Section("我的收藏（\(library.favorites.count)）") {
+                    if isWide {
+                        ForEach(Array(library.favorites.pairs().enumerated()),
+                                id: \.offset) { _, pair in
+                            HStack(alignment: .top, spacing: 14) {
+                                ForEach(pair) { item in
+                                    trackedRow(item)
+                                        .frame(maxWidth: .infinity,
+                                               alignment: .top)
+                                }
+                                if pair.count == 1 {
+                                    Color.clear.frame(maxWidth: .infinity)
+                                }
+                            }
+                        }
+                    } else {
                     ForEach(library.favorites) { item in
                         trackedRow(item)
                             .swipeActions(edge: .trailing) {
@@ -186,6 +243,7 @@ struct UpdatesView: View {
                                     .tint(item.isPaused ? .green : .orange)
                                 }
                             }
+                    }
                     }
                 }
             }
@@ -364,7 +422,9 @@ struct UpdatesView: View {
                                         snapshotSource: source,
                                         snapshotApp: app)
                 } label: {
-                    EmptyView()
+                    Color.clear
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .contentShape(Rectangle())
                 }
                 .opacity(0)
             }

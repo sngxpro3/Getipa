@@ -100,6 +100,14 @@ struct SourcesView: View {
     @State private var openingFeaturedURL: String?
     @State private var featuredDetail: FeaturedDetailItem?
     @State private var featuredError: String?
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
+
+    /// 宽高双 regular（Duo 内屏 / iPad）双列；窄屏单列原样。
+    private var isWide: Bool {
+        AdaptiveLayout.isWide(horizontal: horizontalSizeClass,
+                              vertical: verticalSizeClass)
+    }
 
     init() {
         // 已有自定义源的老用户默认落自定义源；新用户先看精选源。
@@ -268,6 +276,33 @@ struct SourcesView: View {
                 .listRowBackground(Color.clear)
             }
             Section {
+                if isWide {
+                    ForEach(Array(store.sources.pairs().enumerated()),
+                            id: \.offset) { _, pair in
+                        HStack(alignment: .top, spacing: 14) {
+                            ForEach(pair) { source in
+                                sourceRow(source)
+                                    .contextMenu {
+                                        Button {
+                                            refresh(source)
+                                        } label: {
+                                            Label("刷新此源", systemImage: "arrow.clockwise")
+                                        }
+                                        Button(role: .destructive) {
+                                            pendingDelete = source
+                                        } label: {
+                                            Label("删除软件源", systemImage: "trash")
+                                        }
+                                    }
+                                    .frame(maxWidth: .infinity,
+                                           alignment: .top)
+                            }
+                            if pair.count == 1 {
+                                Color.clear.frame(maxWidth: .infinity)
+                            }
+                        }
+                    }
+                } else {
                 ForEach(store.sources) { source in
                     sourceRow(source)
                         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
@@ -295,6 +330,7 @@ struct SourcesView: View {
                                 Label("删除软件源", systemImage: "trash")
                             }
                         }
+                }
                 }
             }
         }
@@ -368,35 +404,72 @@ struct SourcesView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(14)
             }
+        } else if isWide {
+            ForEach(Array(featuredSources.pairs().enumerated()),
+                    id: \.offset) { _, pair in
+                HStack(alignment: .top, spacing: 14) {
+                    ForEach(pair) { featured in
+                        goldCard(featured)
+                            .frame(maxWidth: .infinity, alignment: .top)
+                    }
+                    if pair.count == 1 {
+                        Color.clear.frame(maxWidth: .infinity)
+                    }
+                }
+            }
         } else {
             ForEach(featuredSources) { featured in
-                GoldSourceCard(
-                    featured: featured,
-                    isAdded: store.contains(url: featured.url),
-                    isOpening: openingFeaturedURL == featured.url,
-                    // onOpen 是普通 () -> Void 闭包，不继承主 actor 隔离；
-                    // openFeatured 是 @MainActor 方法，显式跳回主 actor 调用，
-                    // 避免同步非隔离上下文调用主 actor 方法的隔离错误。
-                    onOpen: {
-                        Task { @MainActor in
-                            openFeatured(featured)
-                        }
-                    },
-                    onAdd: { addSheetURL = featured.url }
-                )
+                goldCard(featured)
             }
         }
     }
 
+    private func goldCard(_ featured: FeaturedSource) -> some View {
+        GoldSourceCard(
+            featured: featured,
+            isAdded: store.contains(url: featured.url),
+            isOpening: openingFeaturedURL == featured.url,
+            // onOpen 是普通 () -> Void 闭包，不继承主 actor 隔离；
+            // openFeatured 是 @MainActor 方法，显式跳回主 actor 调用，
+            // 避免同步非隔离上下文调用主 actor 方法的隔离错误。
+            onOpen: {
+                Task { @MainActor in
+                    openFeatured(featured)
+                }
+            },
+            onAdd: { addSheetURL = featured.url }
+        )
+    }
+
     /// 预设源一键添加卡区（拆出 featuredList，降低类型检查负担）。
+    @ViewBuilder
     private var presetCards: some View {
-        ForEach(PresetSources.all) { preset in
-            presetRow(preset)
-                .padding(12)
-                .background(Color.secondary.opacity(0.08),
-                            in: RoundedRectangle(cornerRadius: 14,
-                                                 style: .continuous))
+        if isWide {
+            ForEach(Array(PresetSources.all.pairs().enumerated()),
+                    id: \.offset) { _, pair in
+                HStack(alignment: .top, spacing: 14) {
+                    ForEach(pair) { preset in
+                        presetCard(preset)
+                            .frame(maxWidth: .infinity, alignment: .top)
+                    }
+                    if pair.count == 1 {
+                        Color.clear.frame(maxWidth: .infinity)
+                    }
+                }
+            }
+        } else {
+            ForEach(PresetSources.all) { preset in
+                presetCard(preset)
+            }
         }
+    }
+
+    private func presetCard(_ preset: PresetSource) -> some View {
+        presetRow(preset)
+            .padding(12)
+            .background(Color.secondary.opacity(0.08),
+                        in: RoundedRectangle(cornerRadius: 14,
+                                             style: .continuous))
     }
 
     /// 拉取远程推送源；失败保留已有列表（首次失败即内置兜底），
@@ -1115,6 +1188,14 @@ struct SourceAppsView: View {
     @State private var newsExpanded = false
     /// 源内列表排序（v1.3.0），选择持久化。
     @AppStorage("sourceAppSort") private var sortRaw = SourceAppSort.updated.rawValue
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
+
+    /// 宽高双 regular（Duo 内屏 / iPad）双列；窄屏单列原样。
+    private var isWide: Bool {
+        AdaptiveLayout.isWide(horizontal: horizontalSizeClass,
+                              vertical: verticalSizeClass)
+    }
     private var sort: SourceAppSort { SourceAppSort(rawValue: sortRaw) ?? .updated }
 
     init(sourceURL: String,
@@ -1188,6 +1269,18 @@ struct SourceAppsView: View {
         })
     }
 
+    private func appLink(_ app: SourceApp,
+                         source: SoftwareSource) -> some View {
+        NavigationLink {
+            SourceAppDetailView(sourceURL: source.url,
+                                appKey: app.key,
+                                snapshotSource: source,
+                                snapshotApp: app)
+        } label: {
+            appRow(app, source: source)
+        }
+    }
+
     private func appList(_ source: SoftwareSource) -> some View {
         let filtered = filteredApps(source)
         let featured = sort.sorted(source.apps.filter { $0.isFeatured })
@@ -1202,14 +1295,24 @@ struct SourceAppsView: View {
             }
             if showFeatured {
                 Section {
-                    ForEach(featured) { app in
-                        NavigationLink {
-                            SourceAppDetailView(sourceURL: source.url,
-                                                appKey: app.key,
-                                                snapshotSource: source,
-                                                snapshotApp: app)
-                        } label: {
-                            appRow(app, source: source)
+                    if isWide {
+                        ForEach(Array(featured.pairs().enumerated()),
+                                id: \.offset) { _, pair in
+                            HStack(alignment: .top, spacing: 14) {
+                                ForEach(pair) { app in
+                                    appLink(app, source: source)
+                                        .frame(maxWidth: .infinity,
+                                               alignment: .top)
+                                }
+                                if pair.count == 1 {
+                                    Color.clear
+                                        .frame(maxWidth: .infinity)
+                                }
+                            }
+                        }
+                    } else {
+                        ForEach(featured) { app in
+                            appLink(app, source: source)
                         }
                     }
                 } header: {
@@ -1225,16 +1328,23 @@ struct SourceAppsView: View {
                     Text("没有符合搜索 / 分类的应用，换个关键词试试。")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
+                } else if isWide {
+                    ForEach(Array(filtered.pairs().enumerated()),
+                            id: \.offset) { _, pair in
+                        HStack(alignment: .top, spacing: 14) {
+                            ForEach(pair) { app in
+                                appLink(app, source: source)
+                                    .frame(maxWidth: .infinity,
+                                           alignment: .top)
+                            }
+                            if pair.count == 1 {
+                                Color.clear.frame(maxWidth: .infinity)
+                            }
+                        }
+                    }
                 } else {
                     ForEach(filtered) { app in
-                        NavigationLink {
-                            SourceAppDetailView(sourceURL: source.url,
-                                                appKey: app.key,
-                                                snapshotSource: source,
-                                                snapshotApp: app)
-                        } label: {
-                            appRow(app, source: source)
-                        }
+                        appLink(app, source: source)
                     }
                 }
             } header: {

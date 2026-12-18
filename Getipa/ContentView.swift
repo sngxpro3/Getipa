@@ -6,25 +6,23 @@ struct ContentView: View {
     @ObservedObject private var downloads = DownloadManager.shared
     @ObservedObject private var selfUpdate = SelfUpdateManager.shared
     @State private var shareItem: ShareItem?
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
+
+    /// 宽高双 regular（iPhone Duo 内屏 / iPad）走侧栏导航；
+    /// 其余（普通 iPhone、Duo 外屏、iPhone 横屏）走原 TabView，零变化。
+    private var isWide: Bool {
+        AdaptiveLayout.isWide(horizontal: horizontalSizeClass,
+                              vertical: verticalSizeClass)
+    }
 
     var body: some View {
-        TabView(selection: $settings.selectedTab) {
-            StoreView()
-                .tabItem { Label("商店", systemImage: "bag.fill") }
-                .tag(0)
-            SearchView()
-                .tabItem { Label("搜索", systemImage: "magnifyingglass") }
-                .tag(1)
-            DownloadsView()
-                .tabItem { Label("已下载", systemImage: "arrow.down.circle.fill") }
-                .tag(2)
-            UpdatesView()
-                .tabItem { Label("更新", systemImage: "bell.badge.fill") }
-                .badge(library.updatesAvailable.count)
-                .tag(3)
-            SettingsView()
-                .tabItem { Label("设置", systemImage: "gearshape.fill") }
-                .tag(4)
+        Group {
+            if isWide {
+                wideBody
+            } else {
+                tabBody
+            }
         }
         .task {
             // 打开 App 时检查一次更新（含 Getipa 自身新版弹窗判定）。
@@ -76,6 +74,68 @@ struct ContentView: View {
                 selfUpdate.pendingShareItem = nil
                 shareItem = pending
             }
+        }
+    }
+
+    /// 窄屏（普通 iPhone / Duo 外屏）：原底部 TabView，代码与界面零变化。
+    private var tabBody: some View {
+        TabView(selection: $settings.selectedTab) {
+            StoreView()
+                .tabItem { Label("商店", systemImage: "bag.fill") }
+                .tag(0)
+            SearchView()
+                .tabItem { Label("搜索", systemImage: "magnifyingglass") }
+                .tag(1)
+            DownloadsView()
+                .tabItem { Label("已下载", systemImage: "arrow.down.circle.fill") }
+                .tag(2)
+            UpdatesView()
+                .tabItem { Label("更新", systemImage: "bell.badge.fill") }
+                .badge(library.updatesAvailable.count)
+                .tag(3)
+            SettingsView()
+                .tabItem { Label("设置", systemImage: "gearshape.fill") }
+                .tag(4)
+        }
+    }
+
+    /// 宽屏（Duo 内屏 / iPad）：左侧栏列五大页面，右侧显示所选页面；
+    /// 页面内部仍是各自的 NavigationStack，详情在右栏内推进。
+    private var wideBody: some View {
+        NavigationSplitView {
+            List(selection: Binding(
+                get: { settings.selectedTab as Int? },
+                set: { if let value = $0 { settings.selectedTab = value } }
+            )) {
+                Label("商店", systemImage: "bag.fill").tag(0)
+                Label("搜索", systemImage: "magnifyingglass").tag(1)
+                Label("已下载", systemImage: "arrow.down.circle.fill").tag(2)
+                Label("更新", systemImage: "bell.badge.fill")
+                    .badge(library.updatesAvailable.count)
+                    .tag(3)
+                Label("设置", systemImage: "gearshape.fill").tag(4)
+            }
+            .listStyle(.sidebar)
+            .navigationTitle("Getipa")
+        } detail: {
+            wideDetail
+        }
+        .navigationSplitViewStyle(.balanced)
+    }
+
+    @ViewBuilder
+    private var wideDetail: some View {
+        switch settings.selectedTab {
+        case 1:
+            SearchView()
+        case 2:
+            DownloadsView()
+        case 3:
+            UpdatesView()
+        case 4:
+            SettingsView()
+        default:
+            StoreView()
         }
     }
 

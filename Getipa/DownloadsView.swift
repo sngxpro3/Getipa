@@ -18,6 +18,14 @@ struct DownloadsView: View {
     @State private var copiedMessage: String?
     /// 连续复制时以最新一次为准，避免旧计时器提前收起新提示。
     @State private var copiedToken = UUID()
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
+
+    /// 宽高双 regular（Duo 内屏 / iPad）双列；窄屏单列原样。
+    private var isWide: Bool {
+        AdaptiveLayout.isWide(horizontal: horizontalSizeClass,
+                              vertical: verticalSizeClass)
+    }
 
     enum DownloadSort: String, CaseIterable, Identifiable {
         case time = "按时间"
@@ -123,18 +131,35 @@ struct DownloadsView: View {
                             }
                         }
                         Section {
-                            ForEach(sortedDownloads) { item in
-                                if editMode == .active {
-                                    editRow(item).tag(item.id)
-                                } else {
-                                    row(item)
-                                        .swipeActions(edge: .trailing) {
-                                            Button(role: .destructive) {
-                                                pendingDelete = item
-                                            } label: {
-                                                Label("删除", systemImage: "trash")
-                                            }
+                            if isWide && editMode != .active {
+                                ForEach(Array(sortedDownloads.pairs().enumerated()),
+                                        id: \.offset) { _, pair in
+                                    HStack(alignment: .top, spacing: 14) {
+                                        ForEach(pair) { item in
+                                            row(item)
+                                                .frame(maxWidth: .infinity,
+                                                       alignment: .top)
                                         }
+                                        if pair.count == 1 {
+                                            Color.clear
+                                                .frame(maxWidth: .infinity)
+                                        }
+                                    }
+                                }
+                            } else {
+                                ForEach(sortedDownloads) { item in
+                                    if editMode == .active {
+                                        editRow(item).tag(item.id)
+                                    } else {
+                                        row(item)
+                                            .swipeActions(edge: .trailing) {
+                                                Button(role: .destructive) {
+                                                    pendingDelete = item
+                                                } label: {
+                                                    Label("删除", systemImage: "trash")
+                                                }
+                                            }
+                                    }
                                 }
                             }
                         } header: {
@@ -524,7 +549,9 @@ struct DownloadsView: View {
                     ProjectDetailLoaderView(owner: item.owner, repo: item.repo,
                                             fullName: item.repoFullName)
                 } label: {
-                    EmptyView()
+                    Color.clear
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .contentShape(Rectangle())
                 }
                 .opacity(0)
             }

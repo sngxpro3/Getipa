@@ -114,6 +114,14 @@ struct SearchView: View {
     @StateObject private var internalHistory = InternalSearchHistoryStore()
     /// 顶部分段：外部搜索（默认，GitHub）/ 内部搜索（只查本机）。
     @State private var segment: Segment = .external
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
+
+    /// 宽高双 regular（Duo 内屏 / iPad）卡片双列；窄屏单列原样。
+    private var isWide: Bool {
+        AdaptiveLayout.isWide(horizontal: horizontalSizeClass,
+                              vertical: verticalSizeClass)
+    }
 
     enum Segment: String, CaseIterable, Identifiable {
         case external = "外部搜索"
@@ -294,13 +302,34 @@ struct SearchView: View {
         } else if !viewModel.results.isEmpty {
             ScrollView {
                 LazyVStack(spacing: 14) {
-                    ForEach(viewModel.results) { item in
-                        NavigationLink {
-                            DetailView(item: item)
-                        } label: {
-                            StoreCard(item: item)
+                    if isWide {
+                        ForEach(Array(viewModel.results.pairs().enumerated()),
+                                id: \.offset) { _, pair in
+                            HStack(alignment: .top, spacing: 14) {
+                                ForEach(pair) { item in
+                                    NavigationLink {
+                                        DetailView(item: item)
+                                    } label: {
+                                        StoreCard(item: item)
+                                    }
+                                    .buttonStyle(.plain)
+                                    .frame(maxWidth: .infinity,
+                                           alignment: .top)
+                                }
+                                if pair.count == 1 {
+                                    Color.clear.frame(maxWidth: .infinity)
+                                }
+                            }
                         }
-                        .buttonStyle(.plain)
+                    } else {
+                        ForEach(viewModel.results) { item in
+                            NavigationLink {
+                                DetailView(item: item)
+                            } label: {
+                                StoreCard(item: item)
+                            }
+                            .buttonStyle(.plain)
+                        }
                     }
                 }
                 .padding(.horizontal)
@@ -324,33 +353,37 @@ struct SearchView: View {
     private var historyList: some View {
         List {
             Section {
-                ForEach(viewModel.history) { item in
-                    StoreCard(item: item)
-                        .background(
-                            NavigationLink {
-                                DetailView(item: item)
-                            } label: {
-                                EmptyView()
+                if isWide {
+                    ForEach(Array(viewModel.history.pairs().enumerated()),
+                            id: \.offset) { _, pair in
+                        HStack(alignment: .top, spacing: 14) {
+                            ForEach(pair) { item in
+                                historyCard(item)
+                                    .frame(maxWidth: .infinity,
+                                           alignment: .top)
                             }
-                            .opacity(0)
-                        )
-                        .contextMenu {
-                            Button(role: .destructive) {
-                                viewModel.removeHistory(item)
-                            } label: {
-                                Label("清除本条记录", systemImage: "trash")
-                            }
-                        }
-                        .swipeActions(edge: .trailing) {
-                            Button(role: .destructive) {
-                                viewModel.removeHistory(item)
-                            } label: {
-                                Label("删除", systemImage: "trash")
+                            if pair.count == 1 {
+                                Color.clear.frame(maxWidth: .infinity)
                             }
                         }
                         .listRowBackground(Color.clear)
                         .listRowSeparator(.hidden)
                         .listRowInsets(EdgeInsets(top: 7, leading: 16, bottom: 7, trailing: 16))
+                    }
+                } else {
+                    ForEach(viewModel.history) { item in
+                        historyCard(item)
+                            .swipeActions(edge: .trailing) {
+                                Button(role: .destructive) {
+                                    viewModel.removeHistory(item)
+                                } label: {
+                                    Label("删除", systemImage: "trash")
+                                }
+                            }
+                            .listRowBackground(Color.clear)
+                            .listRowSeparator(.hidden)
+                            .listRowInsets(EdgeInsets(top: 7, leading: 16, bottom: 7, trailing: 16))
+                    }
                 }
             } header: {
                 HStack {
@@ -366,6 +399,28 @@ struct SearchView: View {
         }
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
+    }
+
+    /// 外部搜索历史卡片（窄屏单列 / 宽屏双列共用，左划删除仅窄屏）。
+    private func historyCard(_ item: StoreItem) -> some View {
+        StoreCard(item: item)
+            .background(
+                NavigationLink {
+                    DetailView(item: item)
+                } label: {
+                    Color.clear
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .contentShape(Rectangle())
+                }
+                .opacity(0)
+            )
+            .contextMenu {
+                Button(role: .destructive) {
+                    viewModel.removeHistory(item)
+                } label: {
+                    Label("清除本条记录", systemImage: "trash")
+                }
+            }
     }
 
     // MARK: - 内部搜索（只查本机，输入即出结果）
@@ -423,12 +478,32 @@ struct SearchView: View {
     private func localResultsList(results: [LocalSearchEntry], total: Int) -> some View {
         List {
             Section {
-                ForEach(results) { entry in
-                    localRow(entry)
+                if isWide {
+                    ForEach(Array(results.pairs().enumerated()),
+                            id: \.offset) { _, pair in
+                        HStack(alignment: .top, spacing: 14) {
+                            ForEach(pair) { entry in
+                                localRow(entry)
+                                    .frame(maxWidth: .infinity,
+                                           alignment: .top)
+                            }
+                            if pair.count == 1 {
+                                Color.clear.frame(maxWidth: .infinity)
+                            }
+                        }
                         .listRowBackground(Color.clear)
                         .listRowSeparator(.hidden)
                         .listRowInsets(EdgeInsets(top: 5, leading: 16,
                                                   bottom: 5, trailing: 16))
+                    }
+                } else {
+                    ForEach(results) { entry in
+                        localRow(entry)
+                            .listRowBackground(Color.clear)
+                            .listRowSeparator(.hidden)
+                            .listRowInsets(EdgeInsets(top: 5, leading: 16,
+                                                      bottom: 5, trailing: 16))
+                    }
                 }
             } header: {
                 Text("本地结果（\(total)）")
@@ -477,10 +552,9 @@ struct SearchView: View {
                 .fill(Color(.secondarySystemGroupedBackground))
         )
         .contentShape(Rectangle())
-        .simultaneousGesture(TapGesture().onEnded {
-            // 点开条目即记入内部搜索历史（置顶去重，与外部一致）。
-            internalHistory.record([LocalHistoryEntry(entry)])
-        })
+        // 注意：这里不能挂 simultaneousGesture/TapGesture 记录历史——
+        // 它会吞掉背景 NavigationLink 的点击，导致点行进不了详情
+        // （v1.3.4 修复）。改在详情页出现时记录，见 localDestinationLink。
         .background(localDestinationLink(entry))
     }
 
@@ -497,15 +571,26 @@ struct SearchView: View {
                                     appKey: app.key,
                                     snapshotSource: source,
                                     snapshotApp: app)
+                    .onAppear {
+                        // 点开条目即记入内部搜索历史（置顶去重，与外部一致）。
+                        internalHistory.record([LocalHistoryEntry(entry)])
+                    }
             } label: {
-                EmptyView()
+                Color.clear
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .contentShape(Rectangle())
             }
             .opacity(0)
         case .github(let owner, let repo, let fullName):
             NavigationLink {
                 ProjectDetailLoaderView(owner: owner, repo: repo, fullName: fullName)
+                    .onAppear {
+                        internalHistory.record([LocalHistoryEntry(entry)])
+                    }
             } label: {
-                EmptyView()
+                Color.clear
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .contentShape(Rectangle())
             }
             .opacity(0)
         case .none:
@@ -519,26 +604,53 @@ struct SearchView: View {
     private var internalHistoryList: some View {
         List {
             Section {
-                ForEach(internalHistory.entries) { record in
-                    localRow(entry(from: record))
-                        .contextMenu {
-                            Button(role: .destructive) {
-                                internalHistory.remove(record)
-                            } label: {
-                                Label("清除本条记录", systemImage: "trash")
+                if isWide {
+                    ForEach(Array(internalHistory.entries.pairs().enumerated()),
+                            id: \.offset) { _, pair in
+                        HStack(alignment: .top, spacing: 14) {
+                            ForEach(pair) { record in
+                                localRow(entry(from: record))
+                                    .contextMenu {
+                                        Button(role: .destructive) {
+                                            internalHistory.remove(record)
+                                        } label: {
+                                            Label("清除本条记录", systemImage: "trash")
+                                        }
+                                    }
+                                    .frame(maxWidth: .infinity,
+                                           alignment: .top)
                             }
-                        }
-                        .swipeActions(edge: .trailing) {
-                            Button(role: .destructive) {
-                                internalHistory.remove(record)
-                            } label: {
-                                Label("删除", systemImage: "trash")
+                            if pair.count == 1 {
+                                Color.clear.frame(maxWidth: .infinity)
                             }
                         }
                         .listRowBackground(Color.clear)
                         .listRowSeparator(.hidden)
                         .listRowInsets(EdgeInsets(top: 5, leading: 16,
                                                   bottom: 5, trailing: 16))
+                    }
+                } else {
+                    ForEach(internalHistory.entries) { record in
+                        localRow(entry(from: record))
+                            .contextMenu {
+                                Button(role: .destructive) {
+                                    internalHistory.remove(record)
+                                } label: {
+                                    Label("清除本条记录", systemImage: "trash")
+                                }
+                            }
+                            .swipeActions(edge: .trailing) {
+                                Button(role: .destructive) {
+                                    internalHistory.remove(record)
+                                } label: {
+                                    Label("删除", systemImage: "trash")
+                                }
+                            }
+                            .listRowBackground(Color.clear)
+                            .listRowSeparator(.hidden)
+                            .listRowInsets(EdgeInsets(top: 5, leading: 16,
+                                                      bottom: 5, trailing: 16))
+                    }
                 }
             } header: {
                 HStack {

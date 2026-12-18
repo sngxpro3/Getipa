@@ -3,6 +3,14 @@ import SwiftUI
 struct StoreView: View {
     @StateObject private var viewModel = StoreViewModel()
     @ObservedObject private var settings = AppSettings.shared
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
+
+    /// 宽高双 regular（Duo 内屏 / iPad）卡片双列；窄屏单列原样。
+    private var isWide: Bool {
+        AdaptiveLayout.isWide(horizontal: horizontalSizeClass,
+                              vertical: verticalSizeClass)
+    }
     /// 推荐页分页：默认显示前 10 个，上滑到底部自动再显示 10 个。
     @State private var recommendedVisibleCount = 10
     /// 热门精选粗分类选择在 viewModel 里（viewModel.hotCategory）：
@@ -301,8 +309,25 @@ struct StoreView: View {
                         }
                         .padding(.top, 24)
                     }
-                    ForEach(displayedItems) { item in
-                        storeRow(item)
+                    if isWide {
+                        ForEach(Array(displayedItems.pairs().enumerated()),
+                                id: \.offset) { _, pair in
+                            HStack(alignment: .top, spacing: 14) {
+                                ForEach(pair) { item in
+                                    storeRow(item)
+                                        .frame(maxWidth: .infinity,
+                                               alignment: .top)
+                                }
+                                if pair.count == 1 {
+                                    Color.clear
+                                        .frame(maxWidth: .infinity)
+                                }
+                            }
+                        }
+                    } else {
+                        ForEach(displayedItems) { item in
+                            storeRow(item)
+                        }
                     }
                     if viewModel.track == .recommended && items.count > 10 {
                         if displayedItems.count < items.count {

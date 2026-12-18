@@ -39,6 +39,13 @@ final class AppSettings: ObservableObject {
     @Published var mirrorPrefix: String {
         didSet { UserDefaults.standard.set(mirrorPrefix, forKey: "mirrorPrefix") }
     }
+    /// 展示加速（v1.3.5）：首页展示类 GitHub 链接（推荐/推送源列表、
+    /// 热门池、图标）默认套镜像加载、失败回退直连，解决首装直连
+    /// 加载慢/空白。默认开，可在设置关闭；IPA 下载不受此开关影响。
+    @Published var displayMirrorEnabled: Bool {
+        didSet { UserDefaults.standard.set(displayMirrorEnabled,
+                                           forKey: "displayMirrorEnabled") }
+    }
     /// 热门精选每页显示条数（3~10，默认 3）。
     @Published var hotPageSize: Int {
         didSet {
@@ -79,6 +86,8 @@ final class AppSettings: ObservableObject {
         }
         mirrorEnabled = UserDefaults.standard.bool(forKey: "mirrorEnabled")
         mirrorPrefix = UserDefaults.standard.string(forKey: "mirrorPrefix") ?? ""
+        displayMirrorEnabled =
+            UserDefaults.standard.object(forKey: "displayMirrorEnabled") as? Bool ?? true
         let savedPageSize = UserDefaults.standard.integer(forKey: "hotPageSize")
         hotPageSize = savedPageSize == 0 ? 3 : min(10, max(3, savedPageSize))
         // 默认开：未保存过时 object(forKey:) 为 nil，按 true 处理。
@@ -125,6 +134,62 @@ final class AppSettings: ObservableObject {
     /// 域名过滤由 SourceMirror 负责）。
     func mirroredWithPrefix(_ urlString: String) -> String {
         MirrorApplier.apply(prefix: mirrorPrefix, enabled: true, to: urlString)
+    }
+}
+
+/// 展示加速（v1.3.5）：只改写 GitHub 展示类链接（github.com /
+/// *.github.com / raw.githubusercontent.com / *.githubusercontent.com），
+/// 优先镜像、失败回退直连。非 GitHub 链接与已套前缀的链接原样。
+/// 前缀取用户填写的镜像前缀，未填时用内置第一条。
+/// 非主 actor 上下文（网络拉取）也可直接调用：开关与前缀读 UserDefaults。
+enum DisplayMirror {
+    static var isEnabled: Bool {
+        UserDefaults.standard.object(forKey: "displayMirrorEnabled") as? Bool ?? true
+    }
+
+    static var prefix: String {
+        let custom = (UserDefaults.standard.string(forKey: "mirrorPrefix") ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return custom.isEmpty ? MirrorExamples.prefixes[0] : custom
+    }
+
+    static func isGitHubDisplayHost(_ urlString: String) -> Bool {
+        let host = URL(string: urlString)?.host?.lowercased() ?? ""
+        return host == "github.com" || host.hasSuffix(".github.com")
+            || host == "raw.githubusercontent.com"
+            || host.hasSuffix(".githubusercontent.com")
+    }
+
+    /// 候选地址：镜像在前、直连兜底；不适用时只有原地址。
+    static func candidates(for urlString: String) -> [String] {
+        guard isEnabled, isGitHubDisplayHost(urlString) else { return [urlString] }
+        let mirrored = MirrorApplier.apply(prefix: prefix, enabled: true, to: urlString)
+        return mirrored == urlString ? [urlString] : [mirrored, urlString]
+    }
+
+    /// 按候选顺序拉取，任一成功（HTTP 200）即返回；全失败抛最后一个错误。
+    static func data(from urlString: String,
+                     timeout: TimeInterval = 12) async throws -> Data {
+        var lastError: Error = URLError(.badURL)
+        for candidate in candidates(for: urlString) {
+            guard let url = URL(string: candidate) else { continue }
+            var request = URLRequest(url: url)
+            request.timeoutInterval = timeout
+            request.cachePolicy = .reloadIgnoringLocalCacheData
+            request.setValue("Getipa/1.3.5 (iOS)", forHTTPHeaderField: "User-Agent")
+            do {
+                let (data, response) = try await URLSession.shared.data(for: request)
+                if let http = response as? HTTPURLResponse, http.statusCode == 200 {
+                    return data
+                }
+                lastError = URLError(.badServerResponse)
+            } catch let error as URLError where error.code == .cancelled {
+                throw CancellationError()
+            } catch {
+                lastError = error
+            }
+        }
+        throw lastError
     }
 }
 

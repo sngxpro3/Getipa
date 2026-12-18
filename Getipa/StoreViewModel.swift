@@ -1076,11 +1076,9 @@ final class StoreViewModel: ObservableObject {
            hotPool.contains(where: { $0.repo.id < 0 }) {
             return
         }
-        var request = URLRequest(url: Self.altGalleryURL)
-        request.setValue("Getipa (iOS)", forHTTPHeaderField: "User-Agent")
-        request.timeoutInterval = 15
-        guard let (data, response) = try? await URLSession.shared.data(for: request),
-              let http = response as? HTTPURLResponse, http.statusCode == 200,
+        // 展示加速：镜像优先、失败回退直连（v1.3.5），首装热门池更快出内容。
+        guard let data = try? await DisplayMirror.data(
+                from: Self.altGalleryURL.absoluteString, timeout: 15),
               let file = try? JSONDecoder().decode(AltGalleryFile.self, from: data)
         else { return }
         let items = file.apps.compactMap { Self.storeItem(fromAltGalleryApp: $0) }

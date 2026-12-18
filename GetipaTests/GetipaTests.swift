@@ -212,4 +212,33 @@ final class GetipaTests: XCTestCase {
         XCTAssertEqual(SourceAppSort.size.sorted(apps).map(\.name),
                        ["Beta", "Gamma", "alpha"])
     }
+
+    // MARK: - 推送源卡样式与头像字段（v1.3.5）
+
+    func testFeaturedCardStyleRotation() {
+        XCTAssertEqual(FeaturedCardStyle.all.count, 6)
+        XCTAssertEqual(FeaturedCardStyle.resolve(styleField: nil, index: 0).name, "blackGold")
+        XCTAssertEqual(FeaturedCardStyle.resolve(styleField: nil, index: 1).name, "starPurple")
+        XCTAssertEqual(FeaturedCardStyle.resolve(styleField: nil, index: 6).name, "blackGold")
+        XCTAssertEqual(FeaturedCardStyle.resolve(styleField: "lava", index: 0).name, "lava")
+        XCTAssertEqual(FeaturedCardStyle.resolve(styleField: "极光蓝", index: 0).name, "aurora")
+        XCTAssertEqual(FeaturedCardStyle.resolve(styleField: "unknown", index: 2).name, "emerald")
+    }
+
+    func testFeaturedSourceIconAndStyleDecode() throws {
+        let json = """
+        {"name":"Laincat 工具箱","url":"https://example.com/apps.json",
+         "iconURL":"https://github.com/laincat.png?size=512","style":"emerald"}
+        """
+        let decoded = try JSONDecoder().decode(
+            FeaturedSource.self, from: Data(json.utf8))
+        XCTAssertEqual(decoded.iconURL, "https://github.com/laincat.png?size=512")
+        XCTAssertEqual(decoded.style, "emerald")
+        // 旧数据缺字段不拖垮解码
+        let legacy = try JSONDecoder().decode(
+            FeaturedSource.self,
+            from: Data(#"{"name":"旧源","url":"https://example.com/a.json"}"#.utf8))
+        XCTAssertNil(legacy.iconURL)
+        XCTAssertNil(legacy.style)
+    }
 }

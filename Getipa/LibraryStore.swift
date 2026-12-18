@@ -408,6 +408,65 @@ final class LibraryStore: ObservableObject {
         }
     }
 
+    /// 推送源 → 自定义源迁移（v1.3.5）：用户把推送源「添加为我的源」后，
+    /// 此前关联推送源的收藏/关注/监控记录自动跟随到自定义源条目——
+    /// 按源 URL（规范化后）+ 应用标识（appKey / Bundle ID）匹配，
+    /// 更新 sourceURL/sourceAppKey/sourceKind 并同步最新信息；
+    /// 若自定义源下已有同一应用条目则合并（收藏/监控取或、known 取新）
+    /// 并删除旧条目。推送源之后被撤下，监控下载不受影响。
+    func migrateTrackedToCustomSource(_ source: SoftwareSource) {
+        var changed = false
+        var removeIDs = Set<String>()
+        for index in tracked.indices {
+            let item = tracked[index]
+            guard item.isSourceItem, let itemURL = item.sourceURL else { continue }
+            let sameSource = (SourceLink.unwrap(itemURL) ?? itemURL).lowercased()
+                == source.id
+            // 匹配源内应用：同源按 appKey，跨地址（包装链接规范化差异等）
+            // 按 Bundle ID 兜底。
+            let matchedApp = source.apps.first { app in
+                (sameSource && app.key == item.sourceAppKey)
+                    || (item.bundleIdentifier != nil
+                        && app.bundleIdentifier?.lowercased()
+                            == item.bundleIdentifier?.lowercased())
+            }
+            guard let app = matchedApp else { continue }
+            // 自定义源下已有同一应用的另一条目 → 合并后删旧。
+            if let targetIndex = tracked.indices.first(where: { other in
+                other != index
+                    && tracked[other].isSourceItem
+                    && tracked[other].sourceURL?.lowercased() == source.url.lowercased()
+                    && tracked[other].sourceAppKey == app.key
+            }) {
+                tracked[targetIndex].isFavorite =
+                    tracked[targetIndex].isFavorite || item.isFavorite
+                tracked[targetIndex].isMonitoring =
+                    tracked[targetIndex].isMonitoring || item.isMonitoring
+                tracked[targetIndex].isPaused =
+                    tracked[targetIndex].isPaused && item.isPaused
+                if TagCompare.isUpdate(latest: item.knownTag,
+                                       known: tracked[targetIndex].knownTag) {
+                    tracked[targetIndex].knownTag = item.knownTag
+                    tracked[targetIndex].knownAssetName = item.knownAssetName
+                    tracked[targetIndex].knownDigest = item.knownDigest
+                    tracked[targetIndex].knownFingerprint = item.knownFingerprint
+                    tracked[targetIndex].sourceDownloadURL = item.sourceDownloadURL
+                }
+                removeIDs.insert(item.id)
+                changed = true
+                continue
+            }
+            if item.sourceURL != source.url || item.sourceAppKey != app.key {
+                syncSourceFields(at: index, source: source, app: app)
+                changed = true
+            }
+        }
+        if !removeIDs.isEmpty {
+            tracked.removeAll { removeIDs.contains($0.id) }
+        }
+        if changed { persistTracked() }
+    }
+
     /// known 直接推进到用户实际拿到的版本（下载/导入）。
     private func advanceKnownVersion(at index: Int, to version: SourceVersion) {
         tracked[index].knownTag = version.version
@@ -705,23 +764,36 @@ final class LibraryStore: ObservableObject {
         let sourceSnapshots = tracked.filter { $0.isActivelyMonitored && $0.isSourceItem }
         guard !sourceSnapshots.isEmpty else { return newlyFound }
 
-        // 按源地址去重刷新（停用/已删除的源不刷新）。
-        var refreshedSourceIDs = Set<String>()
+        // 按源地址去重刷新。已添加的自定义源走 SourceStore 刷新；
+        // 未添加的推送源（收藏关联推送源，v1.3.5）直接按源地址
+        // 预览解析刷新，不写入我的源；停用的自定义源不刷新。
+        var refreshedSources: [String: SoftwareSource] = [:]
         for snapshot in sourceSnapshots {
-            guard let sourceURL = snapshot.sourceURL,
-                  let source = SourceStore.shared.source(url: sourceURL),
-                  source.isEnabled,
-                  !refreshedSourceIDs.contains(source.id) else { continue }
-            refreshedSourceIDs.insert(source.id)
-            await SourceStore.shared.refresh(source)
+            guard let sourceURL = snapshot.sourceURL else { continue }
+            let key = sourceURL.lowercased()
+            guard refreshedSources[key] == nil else { continue }
+            if let source = SourceStore.shared.source(url: sourceURL) {
+                guard source.isEnabled else { continue }
+                await SourceStore.shared.refresh(source)
+                if let updated = SourceStore.shared.source(url: sourceURL) {
+                    refreshedSources[key] = updated
+                }
+            } else if let preview = try? await SourceService.preview(
+                        urlString: sourceURL) {
+                refreshedSources[key] = preview.source
+            }
         }
 
         for snapshot in sourceSnapshots {
             guard let sourceURL = snapshot.sourceURL,
                   let appKey = snapshot.sourceAppKey,
-                  let source = SourceStore.shared.source(url: sourceURL),
-                  source.isEnabled,
-                  let app = SourceStore.shared.app(sourceURL: sourceURL, key: appKey),
+                  let source = refreshedSources[sourceURL.lowercased()],
+                  let app = source.apps.first(where: { $0.key == appKey })
+                    ?? source.apps.first(where: {
+                        snapshot.bundleIdentifier != nil
+                            && $0.bundleIdentifier?.lowercased()
+                                == snapshot.bundleIdentifier?.lowercased()
+                    }),
                   let latest = app.latestVersion,
                   let index = tracked.firstIndex(where: { $0.id == snapshot.id }),
                   tracked[index].isActivelyMonitored else { continue }

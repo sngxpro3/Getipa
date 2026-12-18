@@ -110,14 +110,9 @@ struct SourcesView: View {
     }
 
     init() {
-        // 已有自定义源的老用户默认落自定义源；新用户先看精选源。
-        // SourceStore 是 @MainActor 类，View 的 init 不在主 actor 隔离内，
-        // 同步读 sources 会报 actor 隔离错误；本视图只在主线程的
-        // StoreView 内容区创建，用 assumeIsolated 明确这一前提。
-        let initial: Segment = MainActor.assumeIsolated {
-            SourceStore.shared.sources.isEmpty ? Segment.featured : Segment.custom
-        }
-        _segment = State(initialValue: initial)
+        // v1.3.5：软件源页默认展示少年歌行精选源（所有用户一致），
+        // 自定义源在第二段手动切换。
+        _segment = State(initialValue: Segment.featured)
     }
 
     /// 顶部分段选择器（拆出 body，降低单表达式类型检查负担）。
@@ -427,6 +422,9 @@ struct SourcesView: View {
     private func goldCard(_ featured: FeaturedSource) -> some View {
         GoldSourceCard(
             featured: featured,
+            style: FeaturedCardStyle.resolve(
+                styleField: featured.style,
+                index: featuredSources.firstIndex(where: { $0.id == featured.id }) ?? 0),
             isAdded: store.contains(url: featured.url),
             isOpening: openingFeaturedURL == featured.url,
             // onOpen 是普通 () -> Void 闭包，不继承主 actor 隔离；
@@ -615,8 +613,106 @@ private struct FeaturedDetailItem: Hashable, Identifiable {
 /// 远程推送源卡片：深底 + 金色渐变描边 + 斜向微光扫过动画，
 /// 与普通单体项目卡 / 预设源卡明确区分。点卡面进源详情，
 /// 右下角单独一键添加（走添加页预览与信任流程）。
+/// 推送源卡 6 套酷炫样式（v1.3.5）：黑金 + 星空紫 / 翡翠绿 /
+/// 熔岩红 / 极光蓝 / 珍珠白金。不同源按顺序套不同套、用尽轮换；
+/// featured-sources.json 的 style 字段可优先指定。
+struct FeaturedCardStyle {
+    var name: String
+    var accent: Color
+    var lightAccent: Color
+    var cream: Color
+    var darkText: Color
+    var backgroundTop: Color
+    var backgroundBottom: Color
+    var shadow: Color
+
+    static let all: [FeaturedCardStyle] = [
+        // 黑金（原 A 黑金闪卡）
+        FeaturedCardStyle(
+            name: "blackGold",
+            accent: Color(red: 0.85, green: 0.65, blue: 0.18),
+            lightAccent: Color(red: 0.98, green: 0.85, blue: 0.45),
+            cream: Color(red: 0.99, green: 0.94, blue: 0.82),
+            darkText: Color(red: 0.18, green: 0.12, blue: 0.02),
+            backgroundTop: Color(red: 0.11, green: 0.09, blue: 0.04),
+            backgroundBottom: Color(red: 0.05, green: 0.04, blue: 0.02),
+            shadow: Color(red: 0.85, green: 0.65, blue: 0.18)),
+        // 星空紫
+        FeaturedCardStyle(
+            name: "starPurple",
+            accent: Color(red: 0.55, green: 0.36, blue: 0.96),
+            lightAccent: Color(red: 0.82, green: 0.68, blue: 1.0),
+            cream: Color(red: 0.95, green: 0.92, blue: 1.0),
+            darkText: Color(red: 0.16, green: 0.08, blue: 0.32),
+            backgroundTop: Color(red: 0.13, green: 0.07, blue: 0.28),
+            backgroundBottom: Color(red: 0.05, green: 0.03, blue: 0.14),
+            shadow: Color(red: 0.55, green: 0.36, blue: 0.96)),
+        // 翡翠绿
+        FeaturedCardStyle(
+            name: "emerald",
+            accent: Color(red: 0.10, green: 0.72, blue: 0.45),
+            lightAccent: Color(red: 0.55, green: 0.95, blue: 0.72),
+            cream: Color(red: 0.90, green: 0.99, blue: 0.94),
+            darkText: Color(red: 0.02, green: 0.22, blue: 0.13),
+            backgroundTop: Color(red: 0.03, green: 0.18, blue: 0.12),
+            backgroundBottom: Color(red: 0.01, green: 0.08, blue: 0.06),
+            shadow: Color(red: 0.10, green: 0.72, blue: 0.45)),
+        // 熔岩红
+        FeaturedCardStyle(
+            name: "lava",
+            accent: Color(red: 0.92, green: 0.30, blue: 0.16),
+            lightAccent: Color(red: 1.0, green: 0.62, blue: 0.38),
+            cream: Color(red: 1.0, green: 0.93, blue: 0.88),
+            darkText: Color(red: 0.30, green: 0.07, blue: 0.02),
+            backgroundTop: Color(red: 0.24, green: 0.06, blue: 0.04),
+            backgroundBottom: Color(red: 0.11, green: 0.02, blue: 0.02),
+            shadow: Color(red: 0.92, green: 0.30, blue: 0.16)),
+        // 极光蓝
+        FeaturedCardStyle(
+            name: "aurora",
+            accent: Color(red: 0.12, green: 0.62, blue: 0.95),
+            lightAccent: Color(red: 0.52, green: 0.90, blue: 1.0),
+            cream: Color(red: 0.90, green: 0.97, blue: 1.0),
+            darkText: Color(red: 0.02, green: 0.16, blue: 0.30),
+            backgroundTop: Color(red: 0.03, green: 0.13, blue: 0.26),
+            backgroundBottom: Color(red: 0.01, green: 0.05, blue: 0.13),
+            shadow: Color(red: 0.12, green: 0.62, blue: 0.95)),
+        // 珍珠白金
+        FeaturedCardStyle(
+            name: "pearl",
+            accent: Color(red: 0.72, green: 0.62, blue: 0.42),
+            lightAccent: Color(red: 0.95, green: 0.88, blue: 0.70),
+            cream: Color(red: 0.32, green: 0.27, blue: 0.18),
+            darkText: Color(red: 0.98, green: 0.95, blue: 0.88),
+            backgroundTop: Color(red: 0.99, green: 0.97, blue: 0.92),
+            backgroundBottom: Color(red: 0.93, green: 0.88, blue: 0.78),
+            shadow: Color(red: 0.72, green: 0.62, blue: 0.42)),
+    ]
+
+    /// style 字段优先（英文名/中文名均可），否则按顺序轮换。
+    static func resolve(styleField: String?, index: Int) -> FeaturedCardStyle {
+        if let field = styleField?.trimmingCharacters(in: .whitespaces).lowercased(),
+           !field.isEmpty {
+            let aliases: [String: String] = [
+                "blackgold": "blackGold", "gold": "blackGold", "黑金": "blackGold",
+                "starpurple": "starPurple", "purple": "starPurple", "星空紫": "starPurple",
+                "emerald": "emerald", "green": "emerald", "翡翠绿": "emerald",
+                "lava": "lava", "red": "lava", "熔岩红": "lava",
+                "aurora": "aurora", "blue": "aurora", "极光蓝": "aurora",
+                "pearl": "pearl", "珍珠白金": "pearl", "白金": "pearl",
+            ]
+            if let name = aliases[field],
+               let matched = all.first(where: { $0.name == name }) {
+                return matched
+            }
+        }
+        return all[abs(index) % all.count]
+    }
+}
+
 private struct GoldSourceCard: View {
     let featured: FeaturedSource
+    var style: FeaturedCardStyle = FeaturedCardStyle.all[0]
     let isAdded: Bool
     let isOpening: Bool
     let onOpen: () -> Void
@@ -626,10 +722,12 @@ private struct GoldSourceCard: View {
     /// 微光带中心相对卡宽的偏移（-1.1 → 1.1 循环扫过，两端在卡外形成停顿）。
     @State private var sheenOffset: CGFloat = -1.1
 
-    private static let gold = Color(red: 0.85, green: 0.65, blue: 0.18)
-    private static let lightGold = Color(red: 0.98, green: 0.85, blue: 0.45)
-    private static let cream = Color(red: 0.99, green: 0.94, blue: 0.82)
-    private static let darkText = Color(red: 0.18, green: 0.12, blue: 0.02)
+    private var gold: Color { style.accent }
+    private var lightGold: Color { style.lightAccent }
+    private var cream: Color { style.cream }
+    private var darkText: Color { style.darkText }
+    /// 解析出的卡头像（v1.3.5 三级逻辑），nil 时文字缩略兜底。
+    @State private var resolvedIconURL: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -650,7 +748,7 @@ private struct GoldSourceCard: View {
         .overlay { sheen }
         .overlay { goldBorder }
         .overlay { innerBorder }
-        .shadow(color: Self.gold.opacity(0.25), radius: 10, y: 4)
+        .shadow(color: style.shadow.opacity(0.25), radius: 10, y: 4)
         .onAppear {
             guard !reduceMotion else { return }
             sheenOffset = -1.1
@@ -666,25 +764,25 @@ private struct GoldSourceCard: View {
         HStack(spacing: 8) {
             Text(bottomLeadingText)
                 .font(.caption)
-                .foregroundStyle(Self.cream.opacity(0.55))
+                .foregroundStyle(cream.opacity(0.55))
                 .lineLimit(1)
             Spacer(minLength: 0)
             if isOpening {
                 HStack(spacing: 6) {
                     ProgressView()
                         .controlSize(.small)
-                        .tint(Self.lightGold)
+                        .tint(lightGold)
                     Text("打开中…")
                         .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(Self.lightGold)
+                        .foregroundStyle(lightGold)
                 }
             } else {
                 Button(action: onAdd) {
                     Text(isAdded ? "已添加 ✓" : "添加为我的源 ›")
-                        .font(.subheadline.weight(.bold))
+                        .font(.system(size: 13, weight: .bold))
                         .foregroundStyle(isAdded
-                                         ? Self.cream.opacity(0.5)
-                                         : Self.lightGold)
+                                         ? cream.opacity(0.5)
+                                         : lightGold)
                 }
                 .buttonStyle(.plain)
                 .disabled(isAdded)
@@ -694,16 +792,15 @@ private struct GoldSourceCard: View {
 
     private var cardBackground: LinearGradient {
         LinearGradient(
-            colors: [Color(red: 0.11, green: 0.09, blue: 0.04),
-                     Color(red: 0.05, green: 0.04, blue: 0.02)],
+            colors: [style.backgroundTop, style.backgroundBottom],
             startPoint: .topLeading, endPoint: .bottomTrailing)
     }
 
     private var goldBorder: some View {
         RoundedRectangle(cornerRadius: 20, style: .continuous)
             .stroke(
-                LinearGradient(colors: [Self.lightGold, Self.gold,
-                                        Self.lightGold.opacity(0.6)],
+                LinearGradient(colors: [lightGold, gold,
+                                        lightGold.opacity(0.6)],
                                startPoint: .topLeading,
                                endPoint: .bottomTrailing),
                 lineWidth: 1.5)
@@ -711,36 +808,46 @@ private struct GoldSourceCard: View {
 
     private var innerBorder: some View {
         RoundedRectangle(cornerRadius: 16, style: .continuous)
-            .stroke(Self.gold.opacity(0.35), lineWidth: 0.75)
+            .stroke(gold.opacity(0.35), lineWidth: 0.75)
             .padding(4)
     }
 
     private var header: some View {
         HStack(alignment: .top, spacing: 12) {
-            Text("源")
-                .font(.title2.weight(.bold))
-                .foregroundStyle(Self.darkText)
-                .frame(width: 56, height: 56)
-                .background(
-                    LinearGradient(colors: [Self.lightGold, Self.gold],
-                                   startPoint: .topLeading,
-                                   endPoint: .bottomTrailing),
-                    in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            Group {
+                if let resolvedIconURL {
+                    RepoAvatar(urlString: resolvedIconURL,
+                               fallbackKey: featured.url, size: 56)
+                } else {
+                    Text("源")
+                        .font(.title2.weight(.bold))
+                        .foregroundStyle(darkText)
+                        .frame(width: 56, height: 56)
+                        .background(
+                            LinearGradient(colors: [lightGold, gold],
+                                           startPoint: .topLeading,
+                                           endPoint: .bottomTrailing),
+                            in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                }
+            }
+            .task(id: featured.id) {
+                resolvedIconURL = await FeaturedIconResolver.resolve(featured)
+            }
             VStack(alignment: .leading, spacing: 4) {
                 Text(featured.name)
                     .font(.title3.weight(.bold))
-                    .foregroundStyle(Self.cream)
+                    .foregroundStyle(cream)
                     .lineLimit(2)
                     .multilineTextAlignment(.leading)
                 Text("整源推荐 · 点开看全部应用")
                     .font(.caption)
-                    .foregroundStyle(Self.cream.opacity(0.65))
+                    .foregroundStyle(cream.opacity(0.65))
                 badgeRow
             }
             Spacer(minLength: 0)
             Image(systemName: "chevron.right")
                 .font(.caption.weight(.semibold))
-                .foregroundStyle(Self.lightGold.opacity(0.7))
+                .foregroundStyle(lightGold.opacity(0.7))
                 .padding(.top, 4)
         }
     }
@@ -751,11 +858,11 @@ private struct GoldSourceCard: View {
         HStack(spacing: 6) {
             Text("★ 推送源")
                 .font(.caption2.weight(.bold))
-                .foregroundStyle(Self.darkText)
+                .foregroundStyle(darkText)
                 .padding(.horizontal, 8)
                 .padding(.vertical, 3)
                 .background(
-                    LinearGradient(colors: [Self.lightGold, Self.gold],
+                    LinearGradient(colors: [lightGold, gold],
                                    startPoint: .leading,
                                    endPoint: .trailing),
                     in: Capsule())
@@ -771,7 +878,7 @@ private struct GoldSourceCard: View {
     private func goldCapsule(_ text: String) -> some View {
         Text(text)
             .font(.caption2.weight(.semibold))
-            .foregroundStyle(Self.lightGold)
+            .foregroundStyle(lightGold)
             .padding(.horizontal, 8)
             .padding(.vertical, 3)
             .background(Color.white.opacity(0.10), in: Capsule())
@@ -782,11 +889,11 @@ private struct GoldSourceCard: View {
         VStack(alignment: .leading, spacing: 3) {
             Text("少年歌行pro推荐")
                 .font(.caption.weight(.bold))
-                .foregroundStyle(Self.lightGold)
+                .foregroundStyle(lightGold)
             Text(featured.note
                  ?? "少年歌行精选推荐的整源，点开查看全部应用，一键添加为我的源。")
                 .font(.subheadline)
-                .foregroundStyle(Self.cream.opacity(0.92))
+                .foregroundStyle(cream.opacity(0.92))
                 .lineLimit(3)
                 .multilineTextAlignment(.leading)
                 .fixedSize(horizontal: false, vertical: true)
@@ -1700,6 +1807,9 @@ struct SourceAppsView: View {
                 }
                 .buttonStyle(.borderedProminent)
                 .tint(.orange)
+                Text("少年歌行随机推送 · 点开即用 · 随时轮换，长期使用请添加至自定义源")
+                    .font(.caption2)
+                    .foregroundStyle(.orange.opacity(0.85))
                 Text("添加前会解析预览并做信任确认；未添加时可先浏览下载，不监控更新。")
                     .font(.caption2)
                     .foregroundStyle(.secondary)

@@ -32,8 +32,8 @@ struct SettingsView: View {
     @Environment(\.scenePhase) private var scenePhase
 
     static var versionText: String {
-        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.3.4"
-        let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "17"
+        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.3.5"
+        let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "18"
         return "v\(version) (\(build))"
     }
 
@@ -110,6 +110,10 @@ struct SettingsView: View {
 
     @ViewBuilder private var mirrorSection: some View {
                 Section("下载镜像") {
+                    Toggle("展示加速（镜像）", isOn: $settings.displayMirrorEnabled)
+                    Text("开启后，首页推荐/推送源列表、热门池与图标等 GitHub 展示链接默认套镜像快速加载，失败自动回退直连，解决首次打开直连慢、空白的问题。只影响展示，不改变 IPA 下载方式。")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                     Toggle("启用下载镜像", isOn: $settings.mirrorEnabled)
                     if settings.mirrorEnabled {
                         TextField("镜像前缀，如 https://gh-proxy.example.com/", text: $settings.mirrorPrefix)

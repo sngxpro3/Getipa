@@ -83,23 +83,35 @@ struct RepoAvatar: View {
     let fallbackKey: String
     var size: CGFloat = 52
 
+    @State private var loadedImage: UIImage?
+
     var body: some View {
         Group {
-            if let urlString, let url = URL(string: urlString) {
-                AsyncImage(url: url) { phase in
-                    switch phase {
-                    case .success(let image):
-                        image.resizable().scaledToFill()
-                    default:
-                        fallback
-                    }
-                }
+            if let loadedImage {
+                Image(uiImage: loadedImage).resizable().scaledToFill()
             } else {
                 fallback
             }
         }
         .frame(width: size, height: size)
         .clipShape(RoundedRectangle(cornerRadius: size * 0.24, style: .continuous))
+        .task(id: urlString) {
+            // 展示加速（v1.3.5）：GitHub 图标镜像优先、失败回退直连；
+            // 非 GitHub 图标原样加载。全部失败保持渐变兜底。
+            loadedImage = nil
+            guard let urlString, !urlString.isEmpty else { return }
+            for candidate in DisplayMirror.candidates(for: urlString) {
+                guard let url = URL(string: candidate) else { continue }
+                var request = URLRequest(url: url)
+                request.timeoutInterval = 12
+                if let (data, response) = try? await URLSession.shared.data(for: request),
+                   let http = response as? HTTPURLResponse, http.statusCode == 200,
+                   let image = UIImage(data: data) {
+                    loadedImage = image
+                    return
+                }
+            }
+        }
     }
 
     private var fallback: some View {

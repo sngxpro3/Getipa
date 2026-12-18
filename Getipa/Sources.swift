@@ -389,20 +389,28 @@ struct FeaturedSource: Codable, Hashable, Identifiable {
     var note: String?
     var category: String?
     var appCount: Int?
+    /// 卡片头像（v1.3.5）：后台可直接指定，优先于自动解析。
+    var iconURL: String?
+    /// 卡片样式（v1.3.5，可选）：blackGold/starPurple/emerald/lava/
+    /// aurora/pearl（或中文名），缺省按推送顺序轮换 6 套。
+    var style: String?
 
     var id: String { url.lowercased() }
 
     init(name: String, url: String, note: String? = nil,
-         category: String? = nil, appCount: Int? = nil) {
+         category: String? = nil, appCount: Int? = nil,
+         iconURL: String? = nil, style: String? = nil) {
         self.name = name
         self.url = url
         self.note = note
         self.category = category
         self.appCount = appCount
+        self.iconURL = iconURL
+        self.style = style
     }
 
     private enum CodingKeys: String, CodingKey {
-        case name, url, note, category, appCount
+        case name, url, note, category, appCount, iconURL, style
     }
 
     /// 容错解码：字段缺失 / 空串 / appCount 写成字符串都不拖垮整表，
@@ -413,6 +421,8 @@ struct FeaturedSource: Codable, Hashable, Identifiable {
         url = Self.trimmed(try container.decodeIfPresent(String.self, forKey: .url)) ?? ""
         note = Self.trimmed(try container.decodeIfPresent(String.self, forKey: .note))
         category = Self.trimmed(try container.decodeIfPresent(String.self, forKey: .category))
+        iconURL = Self.trimmed(try container.decodeIfPresent(String.self, forKey: .iconURL))
+        style = Self.trimmed(try container.decodeIfPresent(String.self, forKey: .style))
         // decodeIfPresent 返回 Int?，try? 再包一层成 Int??；
         // 用 ?? nil 压平，避免双重可选让类型推断绕弯。
         if let count = (try? container.decodeIfPresent(Int.self, forKey: .appCount)) ?? nil {
@@ -443,15 +453,10 @@ enum FeaturedSourcesService {
     /// 网络 / 状态码 / 解码失败返回 nil，调用方保留已有列表或用 fallback，
     /// 不因一次抖动把已展示的金卡清空。
     static func fetch() async -> [FeaturedSource]? {
-        var request = URLRequest(url: remoteURL)
-        request.setValue("Getipa/1.3.4 (iOS)", forHTTPHeaderField: "User-Agent")
-        request.timeoutInterval = 15
-        request.cachePolicy = .reloadIgnoringLocalCacheData
         do {
-            let (data, response) = try await URLSession.shared.data(for: request)
-            guard let http = response as? HTTPURLResponse, http.statusCode == 200 else {
-                return nil
-            }
+            // 展示加速：镜像优先、失败回退直连（v1.3.5）。
+            let data = try await DisplayMirror.data(from: remoteURL.absoluteString,
+                                                    timeout: 15)
             let payload = try JSONDecoder().decode(FeaturedSourcesPayload.self, from: data)
             return validated(payload.sources ?? [])
         } catch {
@@ -478,6 +483,64 @@ enum FeaturedSourcesService {
             result.append(item)
         }
         return result
+    }
+}
+
+/// 推送源卡头像三级解析（v1.3.5，6 套卡共用）：
+/// ① featured 数据 iconURL / 标准源 JSON 的 iconURL；
+/// ② GitHub 仓库类源取开发者头像（github.com/{owner}.png）；
+/// ③ 网页嗅探源抓网页头像（og:image / favicon，复用预览解析）；
+/// 都没有返回 nil，卡片用文字缩略兜底。
+enum FeaturedIconResolver {
+    static func resolve(_ featured: FeaturedSource) async -> String? {
+        if let iconURL = featured.iconURL, !iconURL.isEmpty {
+            return iconURL
+        }
+        let urlString = featured.url
+        // 标准源 JSON：拉取并读顶层 iconURL/icon。
+        if looksLikeJSONSource(urlString),
+           let icon = await jsonIconURL(from: urlString) {
+            return icon
+        }
+        // GitHub 仓库类：开发者头像。
+        if let owner = gitHubOwner(from: urlString) {
+            return "https://github.com/\(owner).png?size=256"
+        }
+        // 网页嗅探：预览解析的页面头像（og:image / favicon）。
+        if let preview = try? await SourceService.preview(urlString: urlString),
+           let icon = preview.source.iconURL, !icon.isEmpty {
+            return icon
+        }
+        return nil
+    }
+
+    private static func looksLikeJSONSource(_ urlString: String) -> Bool {
+        let lower = urlString.lowercased()
+        return lower.contains(".json")
+    }
+
+    private static func jsonIconURL(from urlString: String) async -> String? {
+        guard let data = try? await DisplayMirror.data(from: urlString, timeout: 12),
+              let object = try? JSONSerialization.jsonObject(with: data),
+              let dict = object as? [String: Any] else { return nil }
+        for key in ["iconURL", "icon"] {
+            if let value = dict[key] as? String,
+               !value.trimmingCharacters(in: .whitespaces).isEmpty {
+                return value
+            }
+        }
+        return nil
+    }
+
+    /// github.com/{owner}/{repo}… 或 raw.githubusercontent.com/{owner}/… → owner。
+    private static func gitHubOwner(from urlString: String) -> String? {
+        guard let url = URL(string: urlString),
+              let host = url.host?.lowercased(),
+              host == "github.com" || host == "raw.githubusercontent.com"
+        else { return nil }
+        let parts = url.path.split(separator: "/").map(String.init)
+        guard let owner = parts.first, !owner.isEmpty else { return nil }
+        return owner
     }
 }
 
@@ -694,7 +757,7 @@ enum SourceLink {
 // MARK: - 源服务（预览 / 刷新 / 指纹）
 
 enum SourceService {
-    private static let userAgent = "Getipa/1.3.4 (iOS)"
+    private static let userAgent = "Getipa/1.3.5 (iOS)"
     private static let maxResponseBytes = 5 * 1024 * 1024
     private static let maxWebApps = 50
     private static let headConcurrency = 4
@@ -1580,6 +1643,7 @@ final class SourceStore: ObservableObject {
     }
 
     /// 添加源；同 id（同地址）覆盖已有条目。
+    /// 添加后触发推送源收藏/监控迁移跟随（v1.3.5）。
     func add(_ source: SoftwareSource) {
         if let index = sources.firstIndex(where: { $0.id == source.id }) {
             sources[index] = source
@@ -1587,6 +1651,7 @@ final class SourceStore: ObservableObject {
             sources.append(source)
         }
         persist()
+        LibraryStore.shared.migrateTrackedToCustomSource(source)
     }
 
     func remove(_ source: SoftwareSource) {
@@ -1642,7 +1707,7 @@ final class SourceStore: ObservableObject {
         sources
     }
 
-    /// 按 id 合并导入，同 id 覆盖。
+    /// 按 id 合并导入，同 id 覆盖；导入后同样迁移收藏/监控跟随。
     func importSources(_ incoming: [SoftwareSource]) {
         for source in incoming {
             if let index = sources.firstIndex(where: { $0.id == source.id }) {
@@ -1652,6 +1717,9 @@ final class SourceStore: ObservableObject {
             }
         }
         persist()
+        for source in incoming {
+            LibraryStore.shared.migrateTrackedToCustomSource(source)
+        }
     }
 
     // MARK: 持久化

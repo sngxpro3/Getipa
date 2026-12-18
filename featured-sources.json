@@ -1,3 +1,11 @@
 {
-  "sources": []
+  "sources": [
+    {
+      "name": "Laincat 工具箱",
+      "url": "https://cnb.cool/laincat/AltStore/-/git/raw/main/apps.json",
+      "note": "中文精选源，121 个应用自动跟随上游 GitHub Release 更新，ACG/影视音乐、游戏模拟器、工具一应俱全，国内直连无需代理。",
+      "category": "精选源",
+      "appCount": 121
+    }
+  ]
 }

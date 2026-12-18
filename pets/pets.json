@@ -1,0 +1,110 @@
+{
+  "version": 1,
+  "pets": [
+    {
+      "id": "pink-dragon",
+      "name": "粉龙女 · 桃桃",
+      "persona": "温柔姐姐",
+      "description": "粉发青瞳，说话软软的，喜欢音乐。待机轻轻哼歌摇晃，点按冒爱心，下载完成比谁都开心。",
+      "version": "1.0.0",
+      "size": 2218347,
+      "preview": "https://raw.githubusercontent.com/sngxpro3/Getipa/main/pets/pink-dragon-preview.png",
+      "download": "https://raw.githubusercontent.com/sngxpro3/Getipa/main/pets/pink-dragon.zip",
+      "actions": [
+        "idle",
+        "drag",
+        "dock",
+        "tap",
+        "update",
+        "downloading",
+        "done",
+        "sleep"
+      ],
+      "credit": "少年歌行原创龙女形象。"
+    },
+    {
+      "id": "red-dragon",
+      "name": "红龙女 · 焰焰",
+      "persona": "元气傲娇",
+      "description": "嘴上说才不是为了你，动作却最卖力。待机小跳步，拖拽挣扎最凶，点按先扭头再冒爱心。",
+      "version": "1.0.0",
+      "size": 2071723,
+      "preview": "https://raw.githubusercontent.com/sngxpro3/Getipa/main/pets/red-dragon-preview.png",
+      "download": "https://raw.githubusercontent.com/sngxpro3/Getipa/main/pets/red-dragon.zip",
+      "actions": [
+        "idle",
+        "drag",
+        "dock",
+        "tap",
+        "update",
+        "downloading",
+        "done",
+        "sleep"
+      ],
+      "credit": "少年歌行原创龙女形象。"
+    },
+    {
+      "id": "green-dragon",
+      "name": "绿龙女 · 芽芽",
+      "persona": "治愈天然",
+      "description": "慢半拍的天然呆，治愈系。待机像植物晒太阳慢慢晃，睡觉最快，探头时呆毛先出来。",
+      "version": "1.0.0",
+      "size": 2147187,
+      "preview": "https://raw.githubusercontent.com/sngxpro3/Getipa/main/pets/green-dragon-preview.png",
+      "download": "https://raw.githubusercontent.com/sngxpro3/Getipa/main/pets/green-dragon.zip",
+      "actions": [
+        "idle",
+        "drag",
+        "dock",
+        "tap",
+        "update",
+        "downloading",
+        "done",
+        "sleep"
+      ],
+      "credit": "少年歌行原创龙女形象。"
+    },
+    {
+      "id": "purple-dragon",
+      "name": "紫龙女 · 幽幽",
+      "persona": "神秘慵懒",
+      "description": "优雅慵懒，动作慢条斯理带星光。待机微悬浮，点按只眨眨眼撒星星，睡觉姿态最优雅。",
+      "version": "1.0.0",
+      "size": 2282317,
+      "preview": "https://raw.githubusercontent.com/sngxpro3/Getipa/main/pets/purple-dragon-preview.png",
+      "download": "https://raw.githubusercontent.com/sngxpro3/Getipa/main/pets/purple-dragon.zip",
+      "actions": [
+        "idle",
+        "drag",
+        "dock",
+        "tap",
+        "update",
+        "downloading",
+        "done",
+        "sleep"
+      ],
+      "credit": "少年歌行原创龙女形象。"
+    },
+    {
+      "id": "whale-chan",
+      "name": "鲸鱼娘 · 饭饭",
+      "persona": "傲娇摸鱼 · 米饭至上",
+      "description": "源自 DeepSeek 鲸鱼娘社区设定：坚信白米饭是算力硬通货，有点傲娇、心地温暖、待机爱摸鱼。下载时抱着饭碗干活，完成先干饭。",
+      "version": "1.0.0",
+      "size": 2383776,
+      "preview": "https://raw.githubusercontent.com/sngxpro3/Getipa/main/pets/whale-chan-preview.png",
+      "download": "https://raw.githubusercontent.com/sngxpro3/Getipa/main/pets/whale-chan.zip",
+      "actions": [
+        "idle",
+        "drag",
+        "dock",
+        "tap",
+        "update",
+        "downloading",
+        "done",
+        "sleep"
+      ],
+      "credit": "形象设定与素材灵感来自 Neko3000/deepseek-whalechan（MIT / CC-BY-NC-SA 4.0），非商用，致谢原作者与社区。"
+    }
+  ]
+}

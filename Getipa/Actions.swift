@@ -356,12 +356,8 @@ struct TogglePetIntent: AppIntent {
     static var title: LocalizedStringResource = "桌宠开关"
     static var description = IntentDescription("开启或关闭 Getipa 桌宠。")
 
-    @Parameter(title: "开启", default: true)
+    @Parameter(title: "开启")
     var enabled: Bool
-
-    static var parameterSummary: some ParameterSummary {
-        Summary("桌宠 \(\.$enabled)")
-    }
 
     @MainActor
     func perform() async throws -> some IntentResult & ProvidesDialog {

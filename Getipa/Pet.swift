@@ -1,7 +1,7 @@
 import SwiftUI
 import UIKit
 
-// MARK: - 桌宠（v1.3.9 重构命中层）
+// MARK: - 桌宠（v1.3.10 窗口层穿透修复）
 // 素材不内置 IPA：远程清单 pets.json + preview 免下载预览，
 // 选择才下载素材包解压到 Application Support/pets/<id>/。
 // 新增形象只加清单条目，不用发 App 新版。
@@ -379,11 +379,15 @@ final class PetManager: ObservableObject {
     }
 }
 
-// MARK: - 悬浮层（v1.3.9 UIKit 独立窗口重构）
+// MARK: - 悬浮层（v1.3.9 UIKit 独立窗口重构，v1.3.10 穿透修复）
 // 借鉴 LCUpdateChecker 的机制与参数（keyWindow 悬浮 + 原生帧动画 +
 // 吸边留 40% + 定时探头），不拷贝其代码：独立 UIWindow 高于主窗，
 // hitTest 只在宠物图区域返回、其余全部穿透，绕开 SwiftUI overlay
 // 两次命中坑（全屏拦截 / offset 点不到）。
+// v1.3.10 根因：hitTest 只写在 root view 上不够——UIWindow 默认
+// hitTest 在子视图未命中时返回窗口本身，触摸被宠物窗口整窗吞掉，
+// 底层 UI 无法滑动/点击。穿透必须写在 Window 层：宠物图外返回
+// nil，触摸才落到下层主窗口。
 
 struct PetOverlayView: View {
     var body: some View {
@@ -417,6 +421,22 @@ private final class PassthroughView: UIView {
     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
         guard let petView, !petView.isHidden,
               petView.frame.contains(point) else { return nil }
+        return petView
+    }
+}
+
+/// 穿透窗口：hitTest 在 Window 层把关。点在宠物图内返回宠物视图，
+/// 图外一律返回 nil——触摸落到下层主窗口，列表滑动/按钮/TabBar
+/// 全部可用。这是 v1.3.10 的关键修复（只在 root view 返回 nil 时，
+/// UIWindow 默认实现会把窗口本身当作命中视图吞掉触摸）。
+private final class PassthroughWindow: UIWindow {
+    weak var petView: UIView?
+    override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+        guard let petView, !petView.isHidden, petView.alpha > 0.01,
+              petView.isUserInteractionEnabled else { return nil }
+        // 严格按宠物图自身坐标判定（含拖动缩放/倾斜变换），不扩大。
+        let local = petView.convert(point, from: self)
+        guard petView.point(inside: local, with: event) else { return nil }
         return petView
     }
 }
@@ -471,11 +491,13 @@ final class PetWindowController: NSObject {
             started = false
             return
         }
-        let win = UIWindow(windowScene: scene)
+        let win = PassthroughWindow(windowScene: scene)
         win.frame = scene.coordinateSpace.bounds
         win.windowLevel = .normal + 1
         win.backgroundColor = .clear
         win.isOpaque = false
+        win.petView = petView
+        // 不 makeKey：只显示不抢焦点，键盘/输入框归主窗口。
         let vc = PassthroughViewController()
         win.rootViewController = vc
         petView.contentMode = .scaleAspectFit
@@ -495,6 +517,7 @@ final class PetWindowController: NSObject {
         bubbleLabel.layer.cornerRadius = 12
         bubbleLabel.layer.masksToBounds = true
         bubbleLabel.isHidden = true
+        bubbleLabel.isUserInteractionEnabled = false
         vc.view.addSubview(bubbleLabel)
         let pan = UIPanGestureRecognizer(target: self, action: #selector(handlePan(_:)))
         petView.addGestureRecognizer(pan)

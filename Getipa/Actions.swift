@@ -147,12 +147,11 @@ struct CheckAllUpdatesIntent: AppIntent {
     }
 }
 
-@MainActor
 struct RefreshUpdatesIntent: AppIntent {
     static var title: LocalizedStringResource = "检查监控中所有项目更新情况"
     static var description = IntentDescription("立即检查全部监控项目是否有新版。")
     func perform() async throws -> some IntentResult & ProvidesDialog {
-        let count = await LibraryStore.shared.checkForUpdates()
+        let count = await { @MainActor in await LibraryStore.shared.checkForUpdates() }()
         return .result(dialog: count > 0 ? "检查完成，有 \(count) 个项目待更新。" : "检查完成，全部已是最新。")
     }
 }

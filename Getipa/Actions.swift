@@ -180,7 +180,7 @@ struct RefreshUpdatesIntent: AppIntent {
             }
             return (updates.count, started)
         }()
-        if silent { return .result(value: result.0, dialog: nil) }
+        if silent { return .result(value: result.0, dialog: "") }
         var text = result.0 > 0 ? "检查完成，有 \(result.0) 个项目待更新。" : "检查完成，全部已是最新。"
         if autoDownload && result.1 > 0 { text += "已自动开始下载 \(result.1) 个。" }
         return .result(value: result.0, dialog: IntentDialog(stringLiteral: text))

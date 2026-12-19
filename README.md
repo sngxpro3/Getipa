@@ -136,9 +136,6 @@
 > 🐾 **219 只悬浮桌宠陪你用全程**
 > 商店自选 · 全部动作 · 自主行为 · 不挡操作
 
-<p  align="center"><img  src="docs/pet-store-1.jpg"  width="260"  alt="pet-store-1">  <img  src="docs/pet-store-2.jpg"  width="260"  alt="pet-store-2"></p>
-
-
 | 项目 | 内容 |
 |---|---|
 | 🐾 形象总数 | **219 只** |
@@ -216,8 +213,6 @@
 | 🟠 **Getipa 更新自动下载** | 有新版自动下载最新 IPA |
 | 🟣 **Siri 语音查询更新状态** | 语音问待更新数量与名单 |
 
-<p align="center"><img src="docs/shortcut-center.png" width="300" alt="快捷指令中心示例"></p>
-
 - 🎨 彩色卡片展示
 - 👆 点卡片跳 iCloud 分享链接
 - ✅ 在快捷指令中一键添加
@@ -249,7 +244,7 @@
 
 ### 🎙️ Siri 与动作
 
-- 🗣️ 喊「**嘿 Siri，Getipa 有更新吗**」
+- 🗣️ 中心第 3 条添加后，喊「**嘿 Siri，更新状态**」语音查询更新状态
 - 🧩 十余个动作自由拼装：
   - 🔔 检查更新
   - 📋 读取待更新名单

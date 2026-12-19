@@ -476,7 +476,7 @@ struct ActionsGuideView: View {
 
     private let shortcutEntries: [Entry] = [
         Entry(title: "读取待更新名单", detail: "只读本地已知结果不联网：播报待更新数量与名单，返回值是仓库地址列表（可遍历逐个自动下载）；静默开则不播报只返回列表。", example: nil),
-        Entry(title: "检查监控中所有项目更新情况", detail: "一步触发无感完成：默认静默不弹结果，有更新由 Getipa 自己发带图标通知点名+版本号（去重不重复），检查失败/限流也会如实通知；可开「自动下载更新」逐个下载最新 IPA，软件源项目会点名跳过。拼法：快捷指令里只放这一个动作，定时自动化触发即可，无需再拼如果/通知。Siri 说「Getipa 有更新吗」会语音播报结果。", example: nil),
+        Entry(title: "检查监控中所有项目更新情况", detail: "一步触发无感完成：默认静默不弹结果，有更新由 Getipa 自己发带图标通知点名+版本号（去重不重复），检查失败/限流也会如实通知；可开「自动下载更新」逐个下载最新 IPA，软件源项目会点名跳过。拼法：快捷指令里只放这一个动作，定时自动化触发即可，无需再拼如果/通知。快捷指令中心第 3 条添加后，喊「嘿 Siri，更新状态」会语音播报结果。", example: nil),
         Entry(title: "查单个项目新版", detail: "传 GitHub 仓库地址，返回有无新版、最新版本与日期。", example: "sngxpro3/Getipa"),
         Entry(title: "打开 Getipa 指定页面", detail: "页面参数：recommended 推荐 / hot 热门 / sources 软件源 / updates 更新 / search 搜索 / downloads 已下载 / settings 设置。", example: "recommended"),
         Entry(title: "搜索 GitHub 项目", detail: "传关键词打开外部搜索结果。", example: "文件管理"),

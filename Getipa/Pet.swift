@@ -405,39 +405,63 @@ final class PetManager: ObservableObject {
         frames = loaded
     }
 
-    /// Codex Pets 图集行映射：行序 idle/running-right/running-left/
-    /// waving/jumping/failed/waiting/running/review（+v2 看向行）。
-    /// 我们状态→行：drag=failed 挣扎，dock=waiting，tap=waving，
-    /// update=review，downloading=running，done=jumping，
-    /// sleep=idle 慢速。帧数按规范逐行，fps 按行时序近似。
+    /// Codex Pets 图集全部行（v1.4.1 解锁）：行序 idle/running-right/
+    /// running-left/waving/jumping/failed/waiting/running/review，
+    /// v2 再加 16 方向 look（行 9-10，顺时针自上 0° 起每 22.5°）。
+    /// 帧数与 fps 按图集规范逐行时序折算（idle 6 帧/1100ms、
+    /// running± 8/1060、waving 4/700、jumping 5/840、failed 8/1220、
+    /// waiting 6/1010、running 6/820、review 6/1030）。
+    /// 旧状态名保留别名：drag=failed、dock=waiting、tap=waving、
+    /// update=review、downloading=running、done=jumping、sleep=idle 慢速。
     private nonisolated static func atlasFrames(
         dir: URL, meta: PetPackMeta, action: String
     ) -> (frames: [UIImage], fps: Double) {
         // (行, 帧数, fps)
         let rows: [String: (Int, Int, Double)] = [
-            "idle": (0, 6, 5), "drag": (5, 8, 7), "dock": (6, 6, 6),
-            "tap": (3, 4, 7), "update": (8, 6, 6),
-            "downloading": (7, 6, 8), "done": (4, 5, 7),
+            "idle": (0, 6, 5.5),
+            "running-right": (1, 8, 7.5), "running-left": (2, 8, 7.5),
+            "waving": (3, 4, 5.7), "jumping": (4, 5, 6),
+            "failed": (5, 8, 6.6), "waiting": (6, 6, 5.9),
+            "running": (7, 6, 7.3), "review": (8, 6, 5.8),
+            "drag": (5, 8, 6.6), "dock": (6, 6, 5.9),
+            "tap": (3, 4, 5.7), "update": (8, 6, 5.8),
+            "downloading": (7, 6, 7.3), "done": (4, 5, 6),
             "sleep": (0, 6, 2),
         ]
-        let (row, count, fps) = rows[action] ?? rows["idle"]!
         let sheetName = meta.spritesheet ?? "spritesheet.webp"
         let sheetURL = dir.appendingPathComponent(sheetName)
         // ImageIO 原生解 WebP/PNG。
         guard let source = CGImageSourceCreateWithURL(sheetURL as CFURL, nil),
               let sheet = CGImageSourceCreateImageAtIndex(source, 0, nil)
-        else { return ([], fps) }
+        else { return ([], 6) }
         let cellW = meta.cellWidth ?? 192
         let cellH = meta.cellHeight ?? 208
-        var loaded: [UIImage] = []
-        for col in 0..<count {
+        func cell(row: Int, col: Int) -> UIImage? {
             let rect = CGRect(x: col * cellW, y: row * cellH,
                               width: cellW, height: cellH)
-            if let cropped = sheet.cropping(to: rect) {
-                loaded.append(UIImage(cgImage: cropped))
-            }
+            return sheet.cropping(to: rect).map(UIImage.init(cgImage:))
         }
-        return (loaded, fps)
+        // look：16 方向姿势轮播（设置预览）；look-N：单个方向定格。
+        if action == "look" || action.hasPrefix("look-") {
+            guard (meta.spriteVersion ?? 1) >= 2,
+                  sheet.height >= cellH * 11 else {
+                // v1 图集无 look 行，回退 idle。
+                let (row, count, fps) = rows["idle"]!
+                return ((0..<count).compactMap { cell(row: row, col: $0) }, fps)
+            }
+            if action == "look" {
+                return ((0..<16).compactMap {
+                    cell(row: 9 + $0 / 8, col: $0 % 8)
+                }, 4)
+            }
+            let index = min(max(Int(action.dropFirst(5)) ?? 0, 0), 15)
+            if let frame = cell(row: 9 + index / 8, col: index % 8) {
+                return ([frame], 1)
+            }
+            return ([], 1)
+        }
+        let (row, count, fps) = rows[action] ?? rows["idle"]!
+        return ((0..<count).compactMap { cell(row: row, col: $0) }, fps)
     }
 }
 
@@ -538,6 +562,19 @@ final class PetWindowController: NSObject {
     private var shownPetID = ""
     private var lastCompletedSeen: String?
     private var jumpTask: Task<Void, Never>?
+    // v1.4.1 行为引擎：空闲随机自主行为，事件优先打断。
+    private var behaviorAction = "idle"
+    private var behaviorUntil = Date.distantPast
+    private var nextBehaviorAt = Date()
+    private var walkTargetX: CGFloat?
+    private var forcedWalkDirection: Int?
+    private var tapAction = "waving"
+    private var landUntil = Date.distantPast
+    private var sleepUntil = Date.distantPast
+    private var lastTapPoint: CGPoint?
+    private var eventBubbleText: String?
+    private var eventBubbleUntil = Date.distantPast
+    private var updateBubbleShown = false
 
     private var petSize: CGFloat {
         let wide = window?.traitCollection.horizontalSizeClass == .regular
@@ -583,7 +620,7 @@ final class PetWindowController: NSObject {
         vc.view.addSubview(bubbleLabel)
         let pan = UIPanGestureRecognizer(target: self, action: #selector(handlePan(_:)))
         petView.addGestureRecognizer(pan)
-        let tap = UITapGestureRecognizer(target: self, action: #selector(handleTap))
+        let tap = UITapGestureRecognizer(target: self, action: #selector(handleTap(_:)))
         tap.require(toFail: pan)
         petView.addGestureRecognizer(tap)
         window = win
@@ -594,7 +631,7 @@ final class PetWindowController: NSObject {
         NotificationCenter.default.addObserver(
             self, selector: #selector(keyboardChanged(_:)),
             name: UIResponder.keyboardWillHideNotification, object: nil)
-        timer = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] _ in
+        timer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.tick() }
         }
         tick()
@@ -642,11 +679,14 @@ final class PetWindowController: NSObject {
         switch gesture.state {
         case .began:
             isDragging = true
+            sleepUntil = .distantPast
+            walkTargetX = nil
+            behaviorAction = "idle"
             dockEdge = 0
             peeking = false
             dragStartCenter = petView.center
             lastInteraction = Date()
-            applyAction("drag")
+            applyAction("failed")
         case .changed:
             petView.center = CGPoint(x: dragStartCenter.x + translation.x,
                                      y: dragStartCenter.y + translation.y)
@@ -663,6 +703,9 @@ final class PetWindowController: NSObject {
             lastInteraction = Date()
             lastPeek = Date()
             dockEdge = posX < 0.18 ? 1 : (posX > 0.82 ? 2 : 0)
+            landUntil = Date().addingTimeInterval(0.9) // 放下 jumping 落地
+            nextBehaviorAt = landUntil.addingTimeInterval(
+                Double.random(in: 1.5...4))
             UIView.animate(withDuration: 0.35, delay: 0,
                            usingSpringWithDamping: 0.8,
                            initialSpringVelocity: 0) { self.layoutPet() }
@@ -672,8 +715,10 @@ final class PetWindowController: NSObject {
         }
     }
 
-    @objc private func handleTap() {
+    @objc private func handleTap(_ gesture: UITapGestureRecognizer) {
         lastInteraction = Date()
+        sleepUntil = .distantPast
+        if let window { lastTapPoint = gesture.location(in: window) }
         if pet.bubbleText != nil {
             pet.bubbleText = nil
             bubbleLabel.isHidden = true
@@ -687,8 +732,10 @@ final class PetWindowController: NSObject {
             return
         }
         // 先播点按动作（可感知），有更新再跳更新页。
-        tapUntil = Date().addingTimeInterval(1.0)
-        applyAction("tap")
+        tapAction = Bool.random() ? "waving" : "jumping"
+        tapUntil = Date().addingTimeInterval(tapAction == "waving" ? 1.4 : 1.2)
+        walkTargetX = nil
+        applyAction(tapAction)
         if !LibraryStore.shared.updatesAvailable.isEmpty {
             jumpTask?.cancel()
             jumpTask = Task {
@@ -718,7 +765,11 @@ final class PetWindowController: NSObject {
         }
     }
 
-    /// 状态优先级：drag > done > tap > downloading > update > dock > sleep > idle
+    /// 行为引擎（v1.4.1）：图集全部行解锁。
+    /// 事件优先级：drag(failed) > done(jumping) > tap(随机 waving/jumping)
+    /// > 落地 jumping > downloading(running) > update(review+气泡)
+    /// > dock(waiting+探头) > sleep > 自主行为随机调度
+    /// （idle/左右走动/waving/jumping/waiting/review/look/running/failed）。
     private func tick() {
         guard let window else { return }
         let visible = pet.isEnabled && !pet.frames.isEmpty
@@ -731,13 +782,15 @@ final class PetWindowController: NSObject {
             petView.stopAnimating()
             return
         }
-        bubbleLabel.text = pet.bubbleText
-        bubbleLabel.isHidden = pet.bubbleText == nil
         let now = Date()
+        bubbleLabel.text = pet.bubbleText
+            ?? (now < eventBubbleUntil ? eventBubbleText : nil)
+        bubbleLabel.isHidden = bubbleLabel.text == nil
         if let message = DownloadManager.shared.lastCompletedMessage,
            message != lastCompletedSeen {
             lastCompletedSeen = message
             doneUntil = now.addingTimeInterval(3)
+            walkTargetX = nil
         }
         if dockEdge != 0, !isDragging, !UIAccessibility.isReduceMotionEnabled {
             if peeking, now.timeIntervalSince(lastPeek) > 2.4 {
@@ -750,26 +803,176 @@ final class PetWindowController: NSObject {
                 UIView.animate(withDuration: 0.3) { self.layoutPet() }
             }
         }
+        let downloading = !DownloadManager.shared.progressByURL.isEmpty
+        let hasUpdate = !LibraryStore.shared.updatesAvailable.isEmpty
+        if hasUpdate, !updateBubbleShown, pet.bubbleText == nil {
+            updateBubbleShown = true
+            eventBubbleText = "有更新啦，点我去看看～"
+            eventBubbleUntil = now.addingTimeInterval(4)
+        }
+        if !hasUpdate { updateBubbleShown = false }
+
         let action: String
         if isDragging {
-            action = "drag"
+            action = "failed"
         } else if now < doneUntil {
-            action = "done"
+            action = "jumping"
         } else if now < tapUntil {
-            action = "tap"
-        } else if !DownloadManager.shared.progressByURL.isEmpty {
-            action = "downloading"
-        } else if !LibraryStore.shared.updatesAvailable.isEmpty {
-            action = "update"
+            action = tapAction
+        } else if now < landUntil {
+            action = "jumping"
+        } else if downloading {
+            walkTargetX = nil
+            action = "running"
+        } else if hasUpdate {
+            walkTargetX = nil
+            action = "review"
         } else if dockEdge != 0 {
-            action = "dock"
-        } else if now.timeIntervalSince(lastInteraction) > 180 {
-            action = "sleep"
-        } else {
+            walkTargetX = nil
+            action = "waiting"
+        } else if UIAccessibility.isReduceMotionEnabled || keyboardHeight > 0 {
+            walkTargetX = nil
             action = "idle"
+        } else if now.timeIntervalSince(lastInteraction) > 180 {
+            // 久无操作睡觉一会儿（Zzz 气泡），睡醒重置计时继续自主活动。
+            if sleepUntil == .distantPast {
+                sleepUntil = now.addingTimeInterval(Double.random(in: 15...30))
+                eventBubbleText = "Zzz…"
+                eventBubbleUntil = sleepUntil
+            }
+            if now < sleepUntil {
+                walkTargetX = nil
+                action = "sleep"
+            } else {
+                sleepUntil = .distantPast
+                lastInteraction = now
+                nextBehaviorAt = now.addingTimeInterval(1)
+                action = "idle"
+            }
+        } else {
+            action = autonomousAction(now: now)
         }
         applyAction(action)
         if !isDragging { layoutPet() }
+    }
+
+    /// 空闲自主行为：随机间隔、加权随机选动作，不机械循环。
+    private func autonomousAction(now: Date) -> String {
+        // 走动进行中：按慢速横向移动，到目标/边停下（到边转身再走）。
+        if let target = walkTargetX, let window {
+            let width = window.bounds.width
+            let step = CGFloat(34.0 * 0.1 / max(width, 1)) // 34pt/s 慢走
+            let current = CGFloat(posX)
+            if abs(target - current) <= step {
+                posX = Double(target)
+                walkTargetX = nil
+                let half = petSize / 2
+                let minRatio = (half + 4) / width
+                if target <= minRatio + 0.01 {
+                    forcedWalkDirection = 1
+                    nextBehaviorAt = now.addingTimeInterval(
+                        Double.random(in: 0.6...1.5))
+                } else if target >= 1 - minRatio - 0.01 {
+                    forcedWalkDirection = -1
+                    nextBehaviorAt = now.addingTimeInterval(
+                        Double.random(in: 0.6...1.5))
+                } else {
+                    nextBehaviorAt = now.addingTimeInterval(
+                        Double.random(in: 2...6))
+                }
+                behaviorAction = "idle"
+                behaviorUntil = nextBehaviorAt
+                return "idle"
+            }
+            posX = Double(current + (target > current ? step : -step))
+            return target > current ? "running-right" : "running-left"
+        }
+        if now < behaviorUntil, behaviorUntil != .distantFuture { return behaviorAction }
+        if now < nextBehaviorAt { return "idle" }
+        startBehavior(now: now)
+        return behaviorAction
+    }
+
+    private func startBehavior(now: Date) {
+        // 到边转身：强制反方向走一段。
+        if let direction = forcedWalkDirection {
+            forcedWalkDirection = nil
+            beginWalk(direction: direction, now: now)
+            return
+        }
+        // 加权池：idle3 走动3 look3 waving2 jumping2 waiting2 review2
+        // running1 failed1（偶尔摔倒）。
+        let pool: [(String, Int)] = [
+            ("idle", 3), ("walk", 3), ("look", 3), ("waving", 2),
+            ("jumping", 2), ("waiting", 2), ("review", 2),
+            ("running", 1), ("failed", 1),
+        ]
+        var pick = Int.random(in: 0..<pool.reduce(0) { $0 + $1.1 })
+        var chosen = "idle"
+        for (name, weight) in pool {
+            if pick < weight { chosen = name; break }
+            pick -= weight
+        }
+        switch chosen {
+        case "walk":
+            // 朝空间大的一侧或随机方向走 60–160pt。
+            let direction = posX < 0.35 ? 1 : (posX > 0.65 ? -1
+                : (Bool.random() ? 1 : -1))
+            beginWalk(direction: direction, now: now)
+        case "look":
+            behaviorAction = "look-\(lookDirectionIndex())"
+            behaviorUntil = now.addingTimeInterval(Double.random(in: 2...4))
+        case "idle":
+            behaviorAction = "idle"
+            behaviorUntil = now.addingTimeInterval(Double.random(in: 2.5...5))
+        case "waving", "jumping":
+            behaviorAction = chosen
+            behaviorUntil = now.addingTimeInterval(Double.random(in: 1.4...2.8))
+        case "failed":
+            behaviorAction = "failed"
+            behaviorUntil = now.addingTimeInterval(Double.random(in: 1...1.6))
+        default: // waiting / review / running
+            behaviorAction = chosen
+            behaviorUntil = now.addingTimeInterval(Double.random(in: 2...3.5))
+        }
+        nextBehaviorAt = behaviorUntil.addingTimeInterval(
+            Double.random(in: 1...4))
+    }
+
+    private func beginWalk(direction: Int, now: Date) {
+        guard let window else { return }
+        let width = window.bounds.width
+        let half = petSize / 2
+        let wide = petSize > 208
+        let minX = (wide ? half + 280 : half + 4) / width
+        let maxX = 1 - (half + 4) / width
+        let distance = CGFloat.random(in: 60...160) / width
+        let target = min(max(CGFloat(posX)
+            + CGFloat(direction) * distance, minX), maxX)
+        guard abs(target - CGFloat(posX)) > 0.02 else {
+            behaviorAction = "idle"
+            behaviorUntil = now.addingTimeInterval(2)
+            nextBehaviorAt = behaviorUntil
+            return
+        }
+        walkTargetX = target
+        behaviorAction = direction > 0 ? "running-right" : "running-left"
+        behaviorUntil = .distantFuture
+    }
+
+    /// look 方向：看向最近点按位置，没有则看屏幕中心。
+    /// 图集 16 方向顺时针自上（0°=上），每 22.5° 一档。
+    private func lookDirectionIndex() -> Int {
+        guard let window else { return 0 }
+        let target = lastTapPoint
+            ?? CGPoint(x: window.bounds.width / 2,
+                       y: window.bounds.height / 2)
+        let dx = target.x - petView.center.x
+        let dy = target.y - petView.center.y
+        guard hypot(dx, dy) > 30 else { return 8 } // 太近看下方/正面
+        var degrees = atan2(Double(dx), Double(-dy)) * 180 / .pi
+        if degrees < 0 { degrees += 360 }
+        return Int((degrees / 22.5).rounded()) % 16
     }
 }
 
@@ -785,7 +988,7 @@ struct PetSettingsView: View {
                 Toggle("开启桌宠", isOn: Binding(
                     get: { pet.isEnabled },
                     set: { pet.setEnabled($0) }))
-                Text("桌宠在 App 内悬浮陪伴：可拖拽、吸边探头；有更新会举牌提醒（点按跳更新页），下载时忙碌、完成举对勾。素材按需下载，不占用 App 本体体积；关闭后不会自动开启。")
+                Text("桌宠在 App 内悬浮陪伴：空闲会自己走动、挥手、跳跃、思考、看向你点过的地方；可拖拽、吸边探头，有更新会提醒（点按跳更新页），下载时忙碌。素材按需下载，不占用 App 本体体积；关闭后不会自动开启。")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -958,9 +1161,11 @@ private struct PetActionPreviewView: View {
     @State private var fps: Double = 6
     @State private var index = 0
     private let actions: [(String, String)] = [
-        ("idle", "待机"), ("drag", "拖动"), ("dock", "吸边探头"),
-        ("tap", "点按"), ("update", "有更新"), ("downloading", "下载中"),
-        ("done", "下载完成"), ("sleep", "睡觉"),
+        ("idle", "待机"), ("running-right", "向右走"),
+        ("running-left", "向左走"), ("waving", "挥手"),
+        ("jumping", "跳跃"), ("failed", "挣扎/摔倒"),
+        ("waiting", "等待歪头"), ("running", "忙碌"),
+        ("review", "思考"), ("look", "看向16方向"), ("sleep", "睡觉"),
     ]
     var body: some View {
         VStack(spacing: 10) {
@@ -977,7 +1182,7 @@ private struct PetActionPreviewView: View {
                         .controlSize(.small)
                 }
             }
-            Text("悬浮层联动：拖动=平滑摇摆、点按=跳起爱心、吸边每 8 秒探头、有更新举牌（点按跳更新页）、下载中忙碌、完成举对勾、3 分钟无操作睡觉。")
+            Text("图集全部动作已解锁：空闲时随机自主待机/左右走动/挥手/跳跃/等待/思考/看向点按处；拖动挣扎、放下跳跃落地、点按随机挥手或跳跃、吸边等待探头、有更新思考提醒（点按跳更新页）、下载中忙碌、完成跳跃庆祝、久无操作睡觉。")
                 .font(.caption2).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
         }

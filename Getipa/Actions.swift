@@ -252,7 +252,7 @@ struct RefreshUpdatesIntent: AppIntent {
         // 静默开（自动化默认）：无 dialog 无感完成，靠 App 通知回应；
         // 静默关（Siri/手动）：dialog 播报结果，事事有回应不需点击确认。
         if silent { return .result(value: outcome.count) }
-        return .result(value: outcome.count, dialog: IntentDialog(stringLiteral: outcome.text))
+        return .result(value: outcome.count, dialog: "\(outcome.text)")
     }
 }
 
@@ -342,7 +342,7 @@ struct OpenProjectIntent: AppIntent {
         await ActionRouter.shared.openRepo(owner: ref.owner, repo: ref.repo)
         if silent { return .result() }
         if let message = ActionRouter.shared.message {
-            return .result(dialog: IntentDialog(stringLiteral: message))
+            return .result(dialog: "\(message)")
         }
         return .result(dialog: "已打开 \(ref.fullName) 的详情页。")
     }
@@ -417,7 +417,7 @@ struct ToggleFavoriteIntent: AppIntent {
                 NotificationManager.notifyInfo(title: "收藏状态已更新", body: text, tab: 3)
                 return .result()
             }
-            return .result(dialog: IntentDialog(stringLiteral: text))
+            return .result(dialog: "\(text)")
         } catch {
             return .result(dialog: "收藏操作失败：\(error.localizedDescription)")
         }
@@ -438,7 +438,7 @@ struct TogglePetIntent: AppIntent {
             NotificationManager.notifyInfo(title: "桌宠开关", body: text, tab: 4)
             return .result()
         }
-        return .result(dialog: IntentDialog(stringLiteral: text))
+        return .result(dialog: "\(text)")
     }
 }
 
@@ -753,14 +753,19 @@ struct ShortcutCenterView: View {
     }
 }
 
+extension RefreshUpdatesIntent {
+    /// Siri 预置用：静默关，执行后语音播报结果（v1.4.7）。
+    static var spoken: RefreshUpdatesIntent {
+        var intent = RefreshUpdatesIntent()
+        intent.silent = false
+        return intent
+    }
+}
+
 struct GetipaShortcuts: AppShortcutsProvider {
     static var appShortcuts: [AppShortcut] {
         AppShortcut(
-            intent: {
-                var intent = RefreshUpdatesIntent()
-                intent.silent = false
-                return intent
-            }(),
+            intent: RefreshUpdatesIntent.spoken,
             phrases: [
                 "用 \(.applicationName) 检查更新",
                 "\(.applicationName) 有更新吗",

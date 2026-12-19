@@ -3,6 +3,7 @@ import SwiftUI
 struct StoreView: View {
     @StateObject private var viewModel = StoreViewModel()
     @ObservedObject private var settings = AppSettings.shared
+    @ObservedObject private var router = ActionRouter.shared
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.verticalSizeClass) private var verticalSizeClass
 
@@ -10,6 +11,12 @@ struct StoreView: View {
     private var isWide: Bool {
         AdaptiveLayout.isWide(horizontal: horizontalSizeClass,
                               vertical: verticalSizeClass)
+    }
+    private func consumePendingTrack() {
+        if let track = router.pendingStoreTrack {
+            viewModel.track = track
+            router.pendingStoreTrack = nil
+        }
     }
     /// 推荐页分页：默认显示前 10 个，上滑到底部自动再显示 10 个。
     @State private var recommendedVisibleCount = 10
@@ -38,6 +45,8 @@ struct StoreView: View {
             .toolbarBackground(.regularMaterial, for: .tabBar)
             .toolbarBackground(.visible, for: .tabBar)
             .navigationTitle("Getipa 商店")
+            .onAppear { consumePendingTrack() }
+            .onChange(of: router.pendingStoreTrack) { _ in consumePendingTrack() }
             .task {
                 await viewModel.loadIfNeeded()
             }

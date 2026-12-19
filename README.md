@@ -8,7 +8,7 @@
 
 轻量版 IPA 商店客户端（iOS）：商店化浏览 GitHub Release 中带 IPA 的开源项目，支持本地下载，并可一键转入 LCSign 完成签名与安装。
 
-当前版本：**v1.4.1 (25)**。版本号在 Git tag、Xcode 工程（`MARKETING_VERSION`）、`Info.plist` 与 App 内「设置」页四处保持一致。
+当前版本：**v1.4.2 (26)**。版本号在 Git tag、Xcode 工程（`MARKETING_VERSION`）、`Info.plist` 与 App 内「设置」页四处保持一致。
 
 开发者：**公众号少年歌行pro**
 
@@ -106,6 +106,12 @@ Getipa 通过 `LSApplicationQueriesSchemes`（含 `loadcontroller`）检测 LCSi
 ## 更新日志
 
 > 维护约定：每个版本发布时在此逐项详细记录新增功能与优化（中文条目、写清用户可见的变化），便于转发与抄录；新版本条目加在最上方，历史条目不删改。
+
+### v1.4.2 (26)
+
+- **快捷指令支持（App Intents）**：在「快捷指令」App 搜索 Getipa 可添加动作——查全部更新（数量+名单）、检查全部更新、查特定项目更新（传 GitHub 仓库地址，返回有无新版/最新版本/发布日期）、打开推荐/热门/软件源/更新等页面、搜索项目、打开项目详情、添加软件源、下载项目最新版 IPA（后台）、收藏/取消收藏项目、桌宠开关。查更新类可后台运行并接自动化定时播报。
+- **URL Scheme `getipa://`**：参考 LCSign 注册自有链接——`getipa://open?tab=recommended|hot|sources|search|downloads|updates|settings` 打开页面、`getipa://updates` 直达更新页、`getipa://search?q=关键词` 搜索、`getipa://repo?url=仓库地址` 打开项目详情、`getipa://addsource?url=源地址` 添加软件源、`getipa://download?url=IPA直链&name=文件名` 下载。添加源与下载都会先弹窗经用户确认，外部链接不能静默执行。与快捷指令共用同一套动作层。
+- **设置新增说明页**：「设置 → 快捷指令与链接」逐项列出全部快捷指令动作与 URL Scheme 的用途、参数与示例，示例可点按复制。
 
 ### v1.4.1 (25)
 

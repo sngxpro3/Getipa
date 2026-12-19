@@ -5,6 +5,7 @@ struct ContentView: View {
     @ObservedObject private var settings = AppSettings.shared
     @ObservedObject private var downloads = DownloadManager.shared
     @ObservedObject private var selfUpdate = SelfUpdateManager.shared
+    @ObservedObject private var router = ActionRouter.shared
     @State private var shareItem: ShareItem?
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.verticalSizeClass) private var verticalSizeClass
@@ -31,6 +32,36 @@ struct ContentView: View {
         .task {
             // 打开 App 时检查一次更新（含 Getipa 自身新版弹窗判定）。
             await selfUpdate.checkOnLaunch()
+        }
+        .onOpenURL { router.handle(url: $0) }
+        .sheet(item: $router.repoDetailItem) { item in
+            NavigationStack { DetailView(item: item) }
+        }
+        .alert("添加软件源？", isPresented: Binding(
+            get: { router.confirmAddSourceURL != nil },
+            set: { if !$0 { router.confirmAddSourceURL = nil } }
+        )) {
+            Button("添加") { Task { await router.confirmAddSource() } }
+            Button("取消", role: .cancel) { router.confirmAddSourceURL = nil }
+        } message: {
+            Text("外部链接请求添加软件源：\(router.confirmAddSourceURL ?? "")\n请确认来源可信后再添加。")
+        }
+        .alert("下载 IPA？", isPresented: Binding(
+            get: { router.confirmDownload != nil },
+            set: { if !$0 { router.confirmDownload = nil } }
+        )) {
+            Button("下载") { router.confirmStartDownload() }
+            Button("取消", role: .cancel) { router.confirmDownload = nil }
+        } message: {
+            Text("外部链接请求下载：\(router.confirmDownload?.name ?? "")\n\(router.confirmDownload?.url ?? "")")
+        }
+        .alert("提示", isPresented: Binding(
+            get: { router.message != nil },
+            set: { if !$0 { router.message = nil } }
+        )) {
+            Button("知道了", role: .cancel) { router.message = nil }
+        } message: {
+            Text(router.message ?? "")
         }
         // 自更新弹窗：有新版才弹；稍后=今天不再弹，跳过=该版本不再弹。
         .alert("Getipa 有新版本", isPresented: Binding(

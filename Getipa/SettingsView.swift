@@ -32,7 +32,7 @@ struct SettingsView: View {
     @Environment(\.scenePhase) private var scenePhase
 
     static var versionText: String {
-        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.4.1"
+        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.4.2"
         let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "19"
         return "v\(version) (\(build))"
     }
@@ -395,6 +395,16 @@ struct SettingsView: View {
                     Button("取消", role: .cancel) { pendingImport = nil }
                 } message: { pending in
                     Text(importConfirmationText(pending))
+                }
+
+                Section("快捷指令与链接") {
+                    NavigationLink {
+                        ActionsGuideView()
+                    } label: {
+                        Label("快捷指令与 URL Scheme 说明", systemImage: "bolt.fill")
+                    }
+                    Text("在快捷指令中查更新、下载、收藏，或用 getipa:// 链接打开页面、项目与软件源。点进查看全部动作与示例。")
+                        .font(.caption).foregroundStyle(.secondary)
                 }
 
                 Section("使用说明") {

@@ -101,7 +101,16 @@ final class SearchViewModel: ObservableObject {
 }
 
 struct SearchView: View {
+    private func consumePendingSearch() {
+        if let query = router.pendingSearchQuery {
+            router.pendingSearchQuery = nil
+            segment = .external
+            viewModel.query = query
+            Task { await viewModel.search() }
+        }
+    }
     @StateObject private var viewModel = SearchViewModel()
+    @ObservedObject private var router = ActionRouter.shared
     @ObservedObject private var settings = AppSettings.shared
     /// 内部搜索的数据来源：已添加源缓存 + 已下载/收藏/监控记录。
     @ObservedObject private var sourceStore = SourceStore.shared
@@ -176,6 +185,8 @@ struct SearchView: View {
             .toolbarBackground(.visible, for: .tabBar)
             .navigationTitle("搜索")
             .searchable(text: $viewModel.query, prompt: searchPrompt)
+            .onAppear { consumePendingSearch() }
+            .onChange(of: router.pendingSearchQuery) { _ in consumePendingSearch() }
             .onSubmit(of: .search) {
                 if segment == .external {
                     Task { await viewModel.search() }

@@ -136,6 +136,11 @@
 > 🐾 **219 只悬浮桌宠陪你用全程**
 > 商店自选 · 全部动作 · 自主行为 · 不挡操作
 
+<p align="center">
+  <img src="docs/pet-store-1.jpg" alt="桌宠商店" width="300">
+  <img src="docs/pet-store-2.jpg" alt="桌宠商店分类筛选" width="300">
+</p>
+
 | 项目 | 内容 |
 |---|---|
 | 🐾 形象总数 | **219 只** |
@@ -202,6 +207,10 @@
 > 快捷指令只触发 · 结果由 App 通知 · 不用点确认
 
 📍 入口：**设置 → 快捷指令与链接 → 快捷指令中心**
+
+<p align="center">
+  <img src="docs/shortcut-center.png" alt="快捷指令中心" width="300">
+</p>
 
 ---
 

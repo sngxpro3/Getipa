@@ -142,10 +142,10 @@ struct CheckAllUpdatesIntent: AppIntent {
         // 快捷指令可「重复」遍历逐个调用「下载项目最新 IPA」自动下载。
         let repos = updates.map(\.repoFullName).filter { RepoRefParser.parse($0) != nil }
         if updates.isEmpty {
-            return .result(value: repos, dialog: silent ? nil : "当前没有待更新项目。")
+            return .result(value: repos, dialog: silent ? "" : "当前没有待更新项目。")
         }
         let names = updates.map { "\($0.repoFullName) \($0.latestTag ?? "")" }.joined(separator: "、")
-        return .result(value: repos, dialog: silent ? nil : "有 \(updates.count) 个项目待更新：\(names)")
+        return .result(value: repos, dialog: silent ? "" : "有 \(updates.count) 个项目待更新：\(names)")
     }
 }
 
@@ -256,7 +256,7 @@ struct OpenProjectIntent: AppIntent {
             return .result(dialog: "仓库地址无法识别。")
         }
         await ActionRouter.shared.openRepo(owner: ref.owner, repo: ref.repo)
-        return .result(dialog: silent ? nil : "已打开 \(ref.fullName)。")
+        return .result(dialog: silent ? "" : "已打开 \(ref.fullName)。")
     }
 }
 
@@ -291,7 +291,7 @@ struct DownloadLatestIntent: AppIntent {
             return .result(dialog: "\(repository.fullName) 的最新 Release 没有 IPA 资产。")
         }
         DownloadManager.shared.startDownload(item: item, asset: asset)
-        return .result(dialog: silent ? nil : "已开始下载 \(asset.name)，完成会通知你。")
+        return .result(dialog: silent ? "" : "已开始下载 \(asset.name)，完成会通知你。")
     }
 }
 
@@ -313,7 +313,7 @@ struct ToggleFavoriteIntent: AppIntent {
         }
         LibraryStore.shared.toggleFavorite(item: item)
         let favorite = LibraryStore.shared.isFavorite(owner: ref.owner, repo: ref.repo)
-        return .result(dialog: silent ? nil : (favorite ? "已收藏 \(repository.fullName)。" : "已取消收藏 \(repository.fullName)。"))
+        return .result(dialog: silent ? "" : (favorite ? "已收藏 \(repository.fullName)。" : "已取消收藏 \(repository.fullName)。"))
     }
 }
 
@@ -325,7 +325,7 @@ struct TogglePetIntent: AppIntent {
     @Parameter(title: "静默（不弹结果）", default: true) var silent: Bool
     func perform() async throws -> some IntentResult & ProvidesDialog {
         PetManager.shared.isEnabled = enabled
-        return .result(dialog: silent ? nil : (enabled ? "桌宠已开启。" : "桌宠已关闭。"))
+        return .result(dialog: silent ? "" : (enabled ? "桌宠已开启。" : "桌宠已关闭。"))
     }
 }
 

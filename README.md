@@ -1,18 +1,55 @@
-# Getipa
+<div align="center">
+
+# 📦 Getipa
+
+**轻量版 IPA 商店客户端（iOS）**
+
+商店化浏览 GitHub Release 中带 IPA 的开源项目 · 本地下载 · 一键转入 LCSign 签名安装
+
+[![Version](https://img.shields.io/github/v/release/sngxpro3/Getipa?style=for-the-badge&color=7c3aed)](https://github.com/sngxpro3/Getipa/releases)
+[![Platform](https://img.shields.io/badge/iOS-16.0%2B-black?style=for-the-badge&logo=apple)](https://github.com/sngxpro3/Getipa)
+[![License](https://img.shields.io/badge/License-Apache--2.0-blue?style=for-the-badge)](https://github.com/sngxpro3/Getipa)
+[![Stars](https://img.shields.io/github/stars/sngxpro3/Getipa?style=for-the-badge&color=f59e0b)](https://github.com/sngxpro3/Getipa/stargazers)
+
+当前版本 **v1.5.1 (33)** · 开发者 **公众号少年歌行pro**
 
 > 📢 **欢迎加入少年歌行 Telegram 频道：[@sngxpost](https://t.me/sngxpost)**
+> 频道持续更新 iOS 开源项目、IPA 分享、工具资讯与教程，Getipa 新版本第一时间发布。
 >
-> 频道持续更新 iOS 开源项目、IPA 分享、工具资讯与教程，Getipa 的新版本也会第一时间在频道发布。点上方链接或扫码即可加入，欢迎来玩！
->
-> <img src="tg-channel-qr.png" alt="少年歌行 Telegram 频道二维码 @sngxpost" width="220">
+> <img src="tg-channel-qr.png" alt="少年歌行 Telegram 频道二维码 @sngxpost" width="180">
 
-轻量版 IPA 商店客户端（iOS）：商店化浏览 GitHub Release 中带 IPA 的开源项目，支持本地下载，并可一键转入 LCSign 完成签名与安装。
+</div>
 
-当前版本：**v1.5.1 (33)**。版本号在 Git tag、Xcode 工程（`MARKETING_VERSION`）、`Info.plist` 与 App 内「设置」页四处保持一致。
+---
 
-开发者：**公众号少年歌行pro**
+## 📑 目录
 
-## 功能
+- [✨ 功能](#-功能)
+- [🐾 桌宠商店](#-桌宠商店)
+- [⚡ 快捷指令中心](#-快捷指令中心)
+- [🚀 用法](#-用法)
+- [📥 安装说明](#-安装说明)
+- [🔗 LCSign 联动](#-lcsign-联动)
+- [⭐ 推荐列表维护](#-推荐列表维护)
+- [📝 更新日志](#-更新日志)
+- [🙏 致谢与上游参考](#-致谢与上游参考)
+- [⚠️ 免责声明](#️-免责声明)
+
+---
+
+## ✨ 功能
+
+| | 功能 | 说明 |
+|---|---|---|
+| 🔥 | **热门精选** | GitHub 热度筛选 + IPA 资产验证，换一批不重复 |
+| ⭐ | **少年歌行pro推荐** | 人工推荐列表，远程 JSON 实时更新 |
+| 🔍 | **搜索** | 只显示确认有 IPA 的项目，支持粘贴仓库链接 |
+| 📥 | **本地下载** | 分块并行 + SHA256 校验 + 镜像加速 |
+| 🔔 | **更新监控** | 收藏/下载自动监控，后台检查 + 通知点名 |
+| 🛍️ | **软件源** | AltSource / 网页嗅探 / IPA 直链，精选源一键添加 |
+| 🐾 | **桌宠商店** | 219 只形象自选，全部动作 + 自主行为 |
+| ⚡ | **快捷指令中心** | iCloud 卡片一键添加，Siri 语音查更新 |
+
 
 - **商店双链路**
   - **热门精选**：根据 GitHub 仓库热度及星标数量随机推荐。通过 GitHub Search API 按热度拉取 iOS 相关热门仓库并验证最新 Release 带 `.ipa` / `.tipa` 资产，组成候选池后每批随机展示（默认每页 3 条，可在「设置」调整为 3~10 条），点「换一批」换一组没看过的（看过的项目 10 小时冷却期内不重复出现，过期可再次被推荐；池中可展示不足时自动扩池拉新候选）。详情页收藏按钮旁有屏蔽按钮，屏蔽后永不主动出现在热门精选（手动搜索仍可搜到，可在详情页或设置解除屏蔽）。结果本地缓存，离线或 API 限流时展示缓存，首次安装有内置种子列表兜底。
@@ -25,17 +62,25 @@
 - **软件源**：添加 AltStore / SideStore 兼容的 JSON 源（AltSource）、含 IPA 下载链接的普通网页（自动嗅探页面里的 `.ipa` 链接）或单个 `.ipa` 直链，也可粘贴各商店的「添加源」包装链接自动解包。源内应用可收藏、本地下载或一键转入 LCSign，并自动纳入更新监控；无版本号时靠文件指纹（ETag / 修改时间 / 大小）判断更新。备份导出/导入包含软件源（旧版 v1 备份仍可导入）。
 - **设置**：可选 GitHub Token（存本机钥匙串，提高 API 额度，附「点击查看教程」新手图文步骤）、热门精选每页条数（3~10）、下载镜像前缀（默认关，附 3 条自带示例前缀点选填入）、含预发布开关、存储管理（清空本地下载需手动输入「确认清空」防误清）、使用说明与关于。
 
-### 桌宠商店
+---
+
+## 🐾 桌宠商店
 
 Getipa 内置一只悬浮桌宠陪伴使用全程，形象在**桌宠商店**里自选——目前共 **219 只**，按 AI娘 / 动漫 / 游戏 / 原创 / 吉祥物 / 动物分类横滑浏览，支持按中文名、英文名、作品名、厂商来源与标签任意关键词搜索，可按作品、厂商、授权与已下载状态筛选，按推荐、最新、名称、大小排序；每只形象有独立详情页，大预览、信息全表、逐个动作预览、署名与授权一目了然，点选下载素材包后即刻启用，也可更新或删除释放空间。形象分两类来源：少年歌行精选的自有素材包（默认开启的**鲸鱼娘**及多位 AI 娘等），与直连上游开源图集的形象（预览与素材从上游仓库实时拉取、本地组装，不在本仓库搬运素材）。所有形象均解锁图集全部动作——待机、左右走动、挥手、跳跃、挣扎、等待、忙碌、思考与 16 方向看向，并有自主行为引擎：空闲时随机走动、挥手、探头、睡觉；下载中忙碌、完成庆祝、有更新举牌提醒，点按跳更新页。桌宠命中区严格贴图、图外触摸完全穿透，不挡任何页面操作；默认开启，可在设置中更换形象或关闭，关闭后不会自动开启。新增形象只更新远程清单即可上架，无需更新 App。
 
-### 快捷指令中心
+---
+
+## ⚡ 快捷指令中心
 
 Getipa 深度支持 iOS 快捷指令与 Siri，并在 App 内建有**快捷指令中心**（设置 → 快捷指令与链接）：中心以彩色卡片展示远程推送的现成指令，点卡片跳 iCloud 分享链接、在快捷指令中一键添加即可用，新卡片上架时桌宠气泡提醒、设置入口红点计数。现已上架 3 条：**Getipa 更新检查**（检查全部监控项目更新）、**Getipa 更新自动下载**（有新版自动下载最新 IPA）、**Siri 语音查询更新状态**（语音询问待更新数量与名单）。设计原则是「事事有回应、不需要手动操作」：快捷指令只负责触发，结果由 Getipa 自己发带图标的系统通知点名（成功、失败、无更新都有明确回应，去重不重复、不用点确认）；配合快捷指令「自动化」设定时运行（如每个整点一条、关「运行前询问」），即可实现每小时自动检查更新并通知或自动下载。另可直接喊「嘿 Siri，Getipa 有更新吗」语音查更新；App 还提供检查更新、读取待更新名单、查单个项目新版、下载最新/历史版本 IPA、添加软件源、桌宠开关等十余个动作供自由拼装，并注册 `getipa://` URL Scheme 供其他 App 与自动化调用（添加源与下载经用户确认，不静默执行）。
 
 界面为彩色卡片化设计：渐变卡片、仓库头像、星标数、语言色点、IPA 版本/大小徽章。底部五个 Tab：商店 / 搜索 / 已下载 / 更新 / 设置。
 
-## 用法
+> 📸 **截图**：商店 / 桌宠商店 / 快捷指令中心截图即将更新，敬请期待。
+
+---
+
+## 🚀 用法
 
 1. 在「商店」浏览热门精选或少年歌行pro推荐，或在「搜索」输入关键词 / 粘贴仓库链接。
 2. 点进项目详情，选择：
@@ -62,7 +107,7 @@ Getipa 深度支持 iOS 快捷指令与 Siri，并在 App 内建有**快捷指�
 
 > 安全提示：镜像服务器能看到并可能篡改下载内容，请只使用你信任的镜像。Getipa 本地下载与 LCSign 导入都会做 SHA256 校验，校验不符时会警告或拒绝导入。
 
-## 安装说明
+## 📥 安装说明
 
 本仓库 Release 提供的是**未签名 IPA**（`Getipa-unsigned.ipa`），不能直接安装，也不上架 App Store。
 
@@ -72,7 +117,7 @@ Getipa 深度支持 iOS 快捷指令与 Siri，并在 App 内建有**快捷指�
 
 自行编译：用 Xcode 打开 `Getipa.xcodeproj` 即可（SwiftUI，零第三方依赖）。仓库的 GitHub Actions 工作流（`.github/workflows/ios-build.yml`）会在 push 到 `main` 时构建未签名 IPA 作为 Artifact，push `v*` tag 时同时发布到 GitHub Release。
 
-## LCSign 联动
+## 🔗 LCSign 联动
 
 LCSign 注册了 `loadcontroller://` URL Scheme。Getipa 的「一键转入 LCSign」打开的是：
 
@@ -88,7 +133,7 @@ LCSign 收到后自行下载，并把 `.ipa` / `.tipa` 导入为新项目，停�
 
 Getipa 通过 `LSApplicationQueriesSchemes`（含 `loadcontroller`）检测 LCSign 是否已安装：未安装时禁用一键转入并给出提示，可改走本地下载。
 
-## 推荐列表维护
+## ⭐ 推荐列表维护
 
 「少年歌行pro推荐」列表是本仓库根目录的 `recommendations.json`，App 启动时从
 `https://raw.githubusercontent.com/sngxpro3/Getipa/main/recommendations.json` 拉取，
@@ -111,7 +156,7 @@ Getipa 通过 `LSApplicationQueriesSchemes`（含 `loadcontroller`）检测 LCSi
 
 字段说明：`owner` / `repo` 为 GitHub 仓库；`note` 为推荐语；`category` 为可选分类徽章；`order` 为排序（升序）。增删或调整推荐只需修改并提交这个文件，用户下次打开 App 即可看到，无需发布新版。注意：被推荐仓库的最新 Release 仍需带 IPA 资产才会展示（与热门精选同一验证规则）。
 
-## 更新日志
+## 📝 更新日志
 
 > 维护约定：每个版本发布时在此逐项详细记录新增功能与优化（中文条目、写清用户可见的变化），便于转发与抄录；新版本条目加在最上方，历史条目不删改。
 
@@ -126,6 +171,9 @@ Getipa 通过 `LSApplicationQueriesSchemes`（含 `loadcontroller`）检测 LCSi
 - **远程清单升级 v2 元数据**：`pets.json` 每只新增中文名/英文名/作品名/厂商来源/分类/标签/授权/作者/图集版本/推荐权重；原有 AI 娘（鲸鱼娘/GPT娘v1/v2/Claude/Gemini/GLM/Grok/Kimi/Qwen）归入 AI娘分类并补齐信息，Bella/Calian 归原创。旧版 App 忽略新字段不受影响。
 - **形象库扩充**：新增一批动漫/游戏/原创/吉祥物/动物形象（legeling/awesome-codex-pet，CC BY-NC 4.0 署名非商业；senyo888 原创，CC BY 4.0），优先 v2 图集（含 16 方向看向），动作满配；署名与授权在详情页和素材包内双标注。
 - **内置镜像复测**：2026-12-19 实测 ghproxy.net 超时失效，替换为 gh-proxy.net（200 可用）；gh-proxy.com、gh-proxy.org 正常。
+
+<details>
+<summary>📜 历史版本日志（v1.4.7 及更早，点击展开）</summary>
 
 ### v1.4.7 (31)
 
@@ -352,13 +400,17 @@ Bug 修复：
 - 更新监控：已下载/收藏/转入过的项目自动纳入监控，打开 App 与后台定期检查，有新版本地通知提醒。
 - 彩色卡片 UI：渐变卡片、仓库头像、星标数、语言色点、IPA 版本/大小徽章；设置含可选 GitHub Token、下载镜像前缀与存储管理。
 
-## 致谢与上游参考
+</details>
+
+---
+
+## 🙏 致谢与上游参考
 
 Getipa 的产品形态灵感参考 **Komi Store**（<https://github.com/komi-store/komi-store>）——一款浏览、发现并安装 GitHub / Codeberg / Forgejo 开发者 Release 的开源应用商店。Getipa 参考了其**商店化浏览**与**按平台筛选 Release 资产**的思路，并针对 iOS / IPA 场景做了轻量重构：只筛选带 IPA 的项目，安装环节交给 LCSign。
 
 说明：Komi Store 上游技术栈为 **Kotlin Multiplatform + Compose Multiplatform**（Android 与桌面端）。Getipa 为独立实现的原生 SwiftUI 客户端，**不包含 Komi Store 的任何代码**，仅在思路上致谢参考。感谢 Komi Store 团队与所有在 GitHub 发布 IPA 的开源开发者。
 
-### 桌宠相关致谢
+### 🐾 桌宠相关致谢
 
 Getipa 的桌宠形象与机制参考、引用了以下开源项目，在此致谢。各形象素材的版权与授权归原作者所有，App 内每套形象均标注署名与授权，请按其授权条款使用。
 
@@ -371,7 +423,11 @@ Getipa 的桌宠形象与机制参考、引用了以下开源项目，在此致�
 - [rullerzhou-afk/clawd-on-desk](https://github.com/rullerzhou-afk/clawd-on-desk)：鲸鱼娘形象与动作素材来源（CC BY-NC-SA 4.0）。
 - LCUpdateChecker / LCFloatingMenu：应用内悬浮桌宠的窗口穿透与交互机制灵感参考。
 
-## 免责声明
+## ⚠️ 免责声明
+
+> [!WARNING]
+> 使用前请阅读以下声明。
+
 
 - Getipa 与 GitHub、Komi Store、LCSign 均**无隶属或合作关系**，相关名称仅用于说明功能对接与致谢。
 - Getipa 本身不托管、不分发任何第三方 IPA；所有项目信息与下载链接均来自第三方开发者在 GitHub 的公开发布，其内容、安全性与行为由各自作者负责。

@@ -52,11 +52,11 @@ final class PetManager: ObservableObject {
     static let shared = PetManager()
     nonisolated static let baseURL =
         "https://raw.githubusercontent.com/sngxpro3/Getipa/main/pets/"
-    nonisolated static let defaultPetID = "atlas-bella"
+    nonisolated static let defaultPetID = "atlas-whalechan"
 
     /// 人设 tempo（pet.json 未带时按 id 兜底）。
     private nonisolated static let tempos: [String: Double] = [
-        "atlas-bella": 1.0, "atlas-calian": 0.9,
+        "atlas-whalechan": 1.0, "atlas-bella": 1.0, "atlas-calian": 0.9,
     ]
 
     @Published private(set) var manifest: [PetManifestEntry] = []
@@ -101,7 +101,7 @@ final class PetManager: ObservableObject {
     }
 
     var selectedName: String {
-        selectedEntry?.name ?? meta?.name ?? "Bella"
+        selectedEntry?.name ?? meta?.name ?? "鲸鱼娘"
     }
 
     var isSelectedInstalled: Bool {
@@ -130,7 +130,7 @@ final class PetManager: ObservableObject {
         return total
     }
 
-    /// 首启：默认开启 Bella 并自动下载（失败静默退避重试）；
+    /// 首启：默认开启鲸鱼娘 并自动下载（失败静默退避重试）；
     /// 用户关闭过则永不自动开启。
     func startIfNeeded() {
         guard !started else { return }
@@ -138,7 +138,7 @@ final class PetManager: ObservableObject {
         if userDisabled { isEnabled = false }
         Task {
             await loadManifest()
-            // 形象下架迁移：已选形象不在清单中（如旧龙女/鲸鱼娘）时切到默认 Bella；
+            // 形象下架迁移：已选形象不在清单中（如旧龙女/鲸鱼娘）时切到默认鲸鱼娘；
             // 本地旧素材包保留不强制删除，只是不再提供下载/切换。
             if !manifest.isEmpty, selectedEntry == nil {
                 selectedID = Self.defaultPetID
@@ -336,7 +336,7 @@ final class PetManager: ObservableObject {
     private func showBubbleIfNeeded() {
         guard !bubbleShown, isEnabled, isSelectedInstalled else { return }
         bubbleShown = true
-        bubbleText = "我是 Bella～不喜欢可以在设置里换形象或关闭我哦"
+        bubbleText = "我是鲸鱼娘～不喜欢可以在设置里换形象或关闭我哦"
         Task {
             try? await Task.sleep(nanoseconds: 6_000_000_000)
             if bubbleText != nil { bubbleText = nil }

@@ -324,7 +324,17 @@ enum RecommendationsParser {
 // MARK: - 本地记录
 
 struct DownloadedItem: Codable, Hashable, Identifiable {
-    var id: String { "\(owner)/\(repo)/\(tag)/\(assetName)".lowercased() }
+    /// 外部导入标记（v1.5.4 分享/文档导入）；旧数据无此字段解码为 nil。
+    static let externalImportOrigin = "externalImport"
+    var id: String {
+        // 外部导入无 owner/tag：以文件哈希作唯一 ID，同名不同文件不互相覆盖，
+        // 同哈希在导入时已提示已存在跳过。
+        if originKind == Self.externalImportOrigin, let sha256, !sha256.isEmpty {
+            return "external/\(sha256.prefix(16))"
+        }
+        return "\(owner)/\(repo)/\(tag)/\(assetName)".lowercased()
+    }
+    var isExternalImport: Bool { originKind == Self.externalImportOrigin }
     let owner: String
     let repo: String
     let repoFullName: String
@@ -338,6 +348,10 @@ struct DownloadedItem: Codable, Hashable, Identifiable {
     let downloadURL: String
     let downloadedAt: Date
     let avatarURL: String?
+    /// 来源标记（v1.5.4 新增，可选）：externalImport=分享/文档外部导入，
+    /// 其余（含旧数据 nil）为正常下载。合成 Codable 对可选字段缺失解码 nil，
+    /// 降级回旧版时未知字段被忽略，数据兼容双向安全。
+    var originKind: String? = nil
 }
 
 /// 被监控更新的项目（已下载或收藏/关注）。

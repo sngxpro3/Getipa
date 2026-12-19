@@ -116,6 +116,22 @@ final class ActionRouter: ObservableObject {
             }
         case "updates":
             openTab(3)
+        case "share-import":
+            // 分享扩展批次交接（App Group 清单），批量确认页处理。
+            if let batch = query["batch"], !batch.isEmpty {
+                ShareImportManager.shared.loadBatch(id: batch)
+            } else {
+                message = "分享批次参数缺失，请重新分享。"
+            }
+        case "share-batch":
+            // 无 App Group 时的 inline 降级批次（仅 URL/文本）。
+            if let data = query["data"],
+               let manifest = ShareBatchManifest.decodeInline(data) {
+                ShareImportManager.shared.present(manifest: manifest,
+                                                  directory: nil)
+            } else {
+                message = "分享内容读取失败，请重新分享。"
+            }
         case "search":
             if let q = query["q"], !q.isEmpty { search(q) }
             else { message = "搜索链接缺少关键词参数 q。"; openTab(1) }

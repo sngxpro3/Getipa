@@ -2,14 +2,19 @@ import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
 
-// MARK: - Share Extension 入口（v1.5.2）
+// MARK: - Share Extension（v1.5.4 全面分享）
+//
+// 扩展只收集原始条目（URL/文本/文件），不做分类——分类统一在主 App
+// ShareImport 一份实现。文件流式落盘到 App Group ShareInbox 批次目录，
+// 清单最后原子写入；App Group 不可用时 URL/文本走 inline 降级通道，
+// 文件明确提示不支持并给「用 Getipa 打开」兜底。添加源/下载不在扩展内
+// 执行，主 App 批量确认页经用户勾选确认后才处理。
 
-/// 接收 URL / 文本，分类后展示动作，点按跳主 App getipa:// 路由。
-/// 添加源与下载不在扩展内执行：主 App ActionRouter 登记待确认项，
-/// ContentView 弹窗经用户确认后才执行，扩展不能静默添加/下载。
 final class ShareViewController: UIViewController {
 
     private let model = ShareModel()
+    private var manifest: ShareBatchManifest?
+    private var batchDirectory: URL?
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -17,8 +22,8 @@ final class ShareViewController: UIViewController {
 
         let hosting = UIHostingController(
             rootView: ShareView(model: model,
-                                onOpen: { [weak self] action in
-                                    self?.openMainApp(action: action)
+                                onOpen: { [weak self] in
+                                    self?.openMainApp()
                                 },
                                 onCancel: { [weak self] in
                                     self?.cancel()
@@ -34,73 +39,253 @@ final class ShareViewController: UIViewController {
         ])
         hosting.didMove(toParent: self)
 
-        loadSharedContent()
+        Task { await collect() }
     }
 
-    // MARK: 读取分享内容（URL 优先，其次文本）
+    // MARK: 收集原始条目（逐项，上限截断明示）
 
-    private func loadSharedContent() {
-        let providers = (extensionContext?.inputItems as? [NSExtensionItem])?
-            .flatMap { $0.attachments ?? [] } ?? []
-        let fallbackText = (extensionContext?.inputItems as? [NSExtensionItem])?
+    @MainActor
+    private func collect() async {
+        let extensionItems = extensionContext?.inputItems as? [NSExtensionItem] ?? []
+        let providers = extensionItems.flatMap { $0.attachments ?? [] }
+        let fallbackText = extensionItems
             .compactMap { $0.attributedContentText?.string }
             .first { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
-        if let provider = providers.first(where: {
-            $0.hasItemConformingToTypeIdentifier(UTType.url.identifier)
-        }) {
-            provider.loadItem(forTypeIdentifier: UTType.url.identifier,
-                              options: nil) { [weak self] item, _ in
-                let url = item as? URL
-                    ?? (item as? String).flatMap(URL.init(string:))
-                DispatchQueue.main.async {
-                    if let url, let action = ShareClassifier.classify(url: url) {
-                        self?.model.action = action
-                    } else if let fallbackText {
-                        self?.model.action = ShareClassifier.classify(text: fallbackText)
+        let batchID = UUID().uuidString
+        var directory: URL?
+        if let inbox = ShareGroup.inboxURL {
+            let dir = inbox.appendingPathComponent(batchID, isDirectory: true)
+            let filesDir = dir.appendingPathComponent("files", isDirectory: true)
+            if (try? FileManager.default.createDirectory(
+                at: filesDir, withIntermediateDirectories: true)) != nil {
+                directory = dir
+            }
+        }
+        batchDirectory = directory
+
+        var items: [ShareRawItem] = []
+        var truncated = 0
+        var urlCount = 0
+        var fileCount = 0
+        var seenURLs = Set<String>()
+
+        for (index, provider) in providers.enumerated() {
+            model.loadingText = "正在收集分享内容（\(index + 1)/\(providers.count)）…"
+            let suggestedName = provider.suggestedName ?? ""
+            let suggestedExt = (suggestedName as NSString)
+                .pathExtension.lowercased()
+            let isSupportedFileName = ["ipa", "tipa", "txt", "md"]
+                .contains(suggestedExt)
+            let hasURL = provider.hasItemConformingToTypeIdentifier(
+                UTType.url.identifier)
+            let hasFileURL = provider.hasItemConformingToTypeIdentifier(
+                UTType.fileURL.identifier)
+            let hasText = provider.hasItemConformingToTypeIdentifier(
+                UTType.plainText.identifier)
+
+            if isSupportedFileName || hasFileURL {
+                if fileCount >= ShareBatchLimits.maxFiles {
+                    truncated += 1
+                    continue
+                }
+                fileCount += 1
+                if let item = await collectFile(provider: provider,
+                                                directory: directory,
+                                                index: fileCount) {
+                    items.append(item)
+                }
+            } else if hasURL {
+                if urlCount >= ShareBatchLimits.maxURLs {
+                    truncated += 1
+                    continue
+                }
+                if let urlString = await loadURL(provider: provider) {
+                    if urlString.hasPrefix("file://") {
+                        // 文件 URL 按文件处理（流式落盘）。
+                        if fileCount >= ShareBatchLimits.maxFiles {
+                            truncated += 1
+                            continue
+                        }
+                        fileCount += 1
+                        if let item = await collectFile(
+                            provider: provider, directory: directory,
+                            index: fileCount) {
+                            items.append(item)
+                        }
+                    } else if seenURLs.insert(urlString.lowercased()).inserted {
+                        urlCount += 1
+                        items.append(ShareRawItem(kind: .url, value: urlString))
                     }
-                    self?.model.isLoading = false
+                }
+            } else if hasText, !hasFileLikeType(provider) {
+                if let text = await loadText(provider: provider),
+                   !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    items.append(ShareRawItem(
+                        kind: .text,
+                        value: String(text.prefix(
+                            ShareBatchLimits.maxInlineTextChars))))
+                }
+            } else {
+                // 图片/其他文件/组合附件：逐项收集，支持与否由文件名判定，
+                // 不支持的在主 App 批量页逐项显示原因（事事有回应）。
+                if fileCount >= ShareBatchLimits.maxFiles {
+                    truncated += 1
+                    continue
+                }
+                fileCount += 1
+                if let item = await collectFile(provider: provider,
+                                                directory: directory,
+                                                index: fileCount) {
+                    items.append(item)
                 }
             }
-            return
         }
 
-        if let provider = providers.first(where: {
-            $0.hasItemConformingToTypeIdentifier(UTType.plainText.identifier)
-        }) {
-            provider.loadItem(forTypeIdentifier: UTType.plainText.identifier,
-                              options: nil) { [weak self] item, _ in
-                let text = item as? String
-                    ?? (item as? NSAttributedString)?.string
-                    ?? fallbackText
-                DispatchQueue.main.async {
-                    if let text {
-                        self?.model.action = ShareClassifier.classify(text: text)
-                    }
-                    self?.model.isLoading = false
-                }
-            }
-            return
+        if items.isEmpty, let fallbackText {
+            items.append(ShareRawItem(
+                kind: .text,
+                value: String(fallbackText.prefix(
+                    ShareBatchLimits.maxInlineTextChars))))
         }
 
-        if let fallbackText {
-            model.action = ShareClassifier.classify(text: fallbackText)
+        // 清单最后原子写入且 isComplete=true，半成品不被主 App 误读。
+        let batch = ShareBatchManifest(id: batchID, items: items,
+                                       isComplete: true,
+                                       truncatedCount: truncated)
+        manifest = batch
+        if let directory, let data = ShareBatchManifest.encode(batch) {
+            try? data.write(
+                to: directory.appendingPathComponent("manifest.json"),
+                options: .atomic)
         }
+        model.items = items
+        model.truncatedCount = truncated
         model.isLoading = false
     }
 
-    // MARK: 打开主 App
+    private func hasFileLikeType(_ provider: NSItemProvider) -> Bool {
+        provider.registeredTypeIdentifiers.contains { identifier in
+            guard identifier != UTType.plainText.identifier,
+                  identifier != UTType.url.identifier,
+                  let type = UTType(identifier) else { return false }
+            return type.conforms(to: .item) && !type.conforms(to: .text)
+        }
+    }
 
-    private func openMainApp(action: ShareAction) {
-        guard let url = action.routeURL else {
-            model.errorMessage = "链接构造失败，请复制链接后在 Getipa 内打开。"
+    private func loadURL(provider: NSItemProvider) async -> String? {
+        await withCheckedContinuation { continuation in
+            provider.loadItem(forTypeIdentifier: UTType.url.identifier,
+                              options: nil) { item, _ in
+                let url = item as? URL
+                    ?? (item as? String).flatMap(URL.init(string:))
+                continuation.resume(returning: url?.absoluteString)
+            }
+        }
+    }
+
+    private func loadText(provider: NSItemProvider) async -> String? {
+        await withCheckedContinuation { continuation in
+            provider.loadItem(forTypeIdentifier: UTType.plainText.identifier,
+                              options: nil) { item, _ in
+                let text = item as? String
+                    ?? (item as? NSAttributedString)?.string
+                continuation.resume(returning: text)
+            }
+        }
+    }
+
+    /// 文件流式落盘：loadFileRepresentation 临时文件在回调内复制到批次
+    /// 目录（系统级复制，不读入内存，防扩展 120MB 上限被杀）。
+    /// 仅 IPA/TIPA/TXT/MD 复制；其他格式只登记不支持，不占空间。
+    private func collectFile(provider: NSItemProvider,
+                             directory: URL?,
+                             index: Int) async -> ShareRawItem? {
+        let typeIdentifier = provider.registeredTypeIdentifiers.first {
+            UTType($0)?.conforms(to: .item) == true
+        } ?? provider.registeredTypeIdentifiers.first
+        guard let typeIdentifier else {
+            return ShareRawItem(kind: .unsupportedFile,
+                                value: provider.suggestedName ?? "未知文件",
+                                note: "不支持此文件格式")
+        }
+        let suggestedName = provider.suggestedName
+        return await withCheckedContinuation { continuation in
+            provider.loadFileRepresentation(
+                forTypeIdentifier: typeIdentifier) { tempURL, _ in
+                guard let tempURL else {
+                    continuation.resume(returning: ShareRawItem(
+                        kind: .unsupportedFile,
+                        value: suggestedName ?? "未知文件",
+                        note: "文件读取失败"))
+                    return
+                }
+                let rawName = suggestedName ?? tempURL.lastPathComponent
+                let fileName = ShareTextTools.sanitizedFileName(rawName)
+                let ext = (fileName as NSString).pathExtension.lowercased()
+                let size = (try? FileManager.default.attributesOfItem(
+                    atPath: tempURL.path)[.size] as? NSNumber)?.int64Value
+
+                guard ["ipa", "tipa", "txt", "md"].contains(ext) else {
+                    continuation.resume(returning: ShareRawItem(
+                        kind: .unsupportedFile, value: fileName, size: size,
+                        note: "不支持此文件格式，仅接受 IPA/TIPA 文件与 TXT/MD 链接清单"))
+                    return
+                }
+                if (ext == "txt" || ext == "md"),
+                   let size, size > ShareBatchLimits.maxTextFileBytes {
+                    continuation.resume(returning: ShareRawItem(
+                        kind: .unsupportedFile, value: fileName, size: size,
+                        note: "文件超过 \(ShareBatchLimits.maxTextFileBytes / 1024 / 1024)MB，不读取其中链接"))
+                    return
+                }
+                guard let directory else {
+                    // 降级防线：无 App Group 容器时文件无法交接，
+                    // 明确提示并给文档打开兜底，URL/文本不受影响。
+                    continuation.resume(returning: ShareRawItem(
+                        kind: .unsupportedFile, value: fileName, size: size,
+                        note: "当前签名权限不支持文件分享导入，请在文件 App 中用 Getipa 打开该文件"))
+                    return
+                }
+                let relativePath = "files/\(index)-\(fileName)"
+                let destination = directory.appendingPathComponent(relativePath)
+                do {
+                    try FileManager.default.copyItem(at: tempURL,
+                                                     to: destination)
+                    continuation.resume(returning: ShareRawItem(
+                        kind: .file, value: fileName,
+                        relativePath: relativePath, size: size))
+                } catch {
+                    continuation.resume(returning: ShareRawItem(
+                        kind: .unsupportedFile, value: fileName, size: size,
+                        note: "文件保存失败：\(error.localizedDescription)"))
+                }
+            }
+        }
+    }
+
+    // MARK: 打开主 App（现代 selector 级联，真实回调判定）
+
+    @MainActor
+    private func openMainApp() {
+        guard let manifest else { return }
+        let url: URL?
+        if batchDirectory != nil {
+            var components = URLComponents()
+            components.scheme = "getipa"
+            components.host = "share-import"
+            components.queryItems = [URLQueryItem(name: "batch",
+                                                  value: manifest.id)]
+            url = components.url
+        } else {
+            // 无 App Group：URL/文本批次 inline 降级通道。
+            url = manifest.inlineRouteURL()
+        }
+        guard let url else {
+            model.errorMessage =
+                "分享内容过多无法直接传递，请分批分享，或手动打开 Getipa 后重试。"
             return
         }
-        // iOS 18 起废弃的 openURL: 在扩展里被系统强制返回 false
-        // （真机现象：点「在 Getipa 中打开」什么都不发生），必须改用
-        // 现代 openURL:options:completionHandler:，并以真实回调判定
-        // 成功/失败，不能再假设调用即成功。级联尝试：
-        // UIWindowScene → UIApplication（响应链）→ extensionContext。
         var candidates: [AnyObject] = []
         if let scene = view.window?.windowScene {
             candidates.append(scene)
@@ -120,26 +305,25 @@ final class ShareViewController: UIViewController {
             guard !finished else { return }
             finished = true
             if success {
-                // 给系统留出切到主 App 的时间再结束扩展，避免打开被取消。
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
-                    self?.complete()
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+                    [weak self] in self?.complete()
                 }
             } else {
-                model.errorMessage =
-                    "无法自动打开 Getipa，请手动打开 Getipa 后重试分享。"
+                // 批次已落盘保留：手动打开 Getipa 会提示待处理，不丢内容。
+                model.errorMessage = batchDirectory != nil
+                    ? "无法自动打开 Getipa，内容已保存为待处理，手动打开 Getipa 后继续。"
+                    : "无法自动打开 Getipa，请手动打开 Getipa 后重试分享。"
             }
         }
 
         func attempt(_ index: Int) {
             guard !finished else { return }
             guard index < candidates.count else {
-                // 兜底：extensionContext.open（share-services 不保证可用）。
                 extensionContext?.open(url) { success in
                     DispatchQueue.main.async { finish(success) }
                 }
                 return
             }
-            // 单次尝试 2 秒无回调视为失败，继续下一候选，避免无回应。
             var callbackFired = false
             let timeout = DispatchWorkItem {
                 guard !callbackFired else { return }
@@ -164,9 +348,6 @@ final class ShareViewController: UIViewController {
         attempt(0)
     }
 
-    /// 扩展内 UIApplication.shared / UIScene.open 编译期不可用，
-    /// 经 ObjC 运行时动态调用现代 openURL:options:completionHandler:
-    /// （废弃的 openURL: 自 iOS 18 起在扩展内被强制返回 false）。
     private func invokeOpen(on target: AnyObject, url: URL,
                             completion: @escaping (Bool) -> Void) -> Bool {
         let selector = NSSelectorFromString("openURL:options:completionHandler:")
@@ -190,62 +371,91 @@ final class ShareViewController: UIViewController {
     }
 
     private func cancel() {
+        // 取消则清理未交接批次，避免待处理列表堆积。
+        if let batchDirectory {
+            try? FileManager.default.removeItem(at: batchDirectory)
+        }
         extensionContext?.cancelRequest(
             withError: NSError(domain: "com.sngx.getipa.share",
                                code: NSUserCancelledError))
     }
 }
 
-// MARK: - 界面
+// MARK: - 界面（粗分组展示，分类在主 App）
 
-/// 仅在主队列读写（loadItem 回调已切回主队列）。
 final class ShareModel: ObservableObject {
-    @Published var action: ShareAction?
+    @Published var items: [ShareRawItem] = []
+    @Published var truncatedCount = 0
     @Published var isLoading = true
+    @Published var loadingText = "正在收集分享内容…"
     @Published var errorMessage: String?
 }
 
 struct ShareView: View {
     @ObservedObject var model: ShareModel
-    let onOpen: (ShareAction) -> Void
+    let onOpen: () -> Void
     let onCancel: () -> Void
 
     var body: some View {
         NavigationStack {
-            VStack(spacing: 20) {
+            VStack(spacing: 16) {
                 if model.isLoading {
-                    ProgressView("正在识别分享内容…")
-                } else if let action = model.action {
-                    Image(systemName: action.systemImage)
+                    Spacer()
+                    ProgressView(model.loadingText)
+                    Spacer()
+                } else if model.items.isEmpty {
+                    Spacer()
+                    Image(systemName: "questionmark.circle")
                         .font(.system(size: 44))
-                        .foregroundStyle(.blue)
-                    Text(action.title)
+                        .foregroundStyle(.secondary)
+                    Text("没有可处理的内容")
                         .font(.headline)
-                        .multilineTextAlignment(.center)
-                    Text(action.detail)
+                    Text(supportText)
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
-                        .lineLimit(4)
-                        .truncationMode(.middle)
+                    Spacer()
+                } else {
+                    List {
+                        Section {
+                            ForEach(model.items) { item in
+                                HStack(spacing: 12) {
+                                    Image(systemName: icon(for: item))
+                                        .foregroundStyle(.blue)
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(title(for: item))
+                                            .font(.subheadline)
+                                            .lineLimit(2)
+                                        if let note = item.note {
+                                            Text(note)
+                                                .font(.caption)
+                                                .foregroundStyle(.secondary)
+                                                .lineLimit(3)
+                                        }
+                                    }
+                                }
+                            }
+                            if model.truncatedCount > 0 {
+                                Text("另有 \(model.truncatedCount) 项超过单批上限，未收集，请分批分享。")
+                                    .font(.caption)
+                                    .foregroundStyle(.orange)
+                            }
+                        } header: {
+                            Text("已收集 \(model.items.count) 项")
+                        } footer: {
+                            Text(supportText)
+                        }
+                    }
+                    .listStyle(.insetGrouped)
                     Button {
-                        onOpen(action)
+                        onOpen()
                     } label: {
-                        Text("在 Getipa 中打开")
+                        Text("在 Getipa 中处理")
                             .frame(maxWidth: .infinity)
                     }
                     .buttonStyle(.borderedProminent)
                     .controlSize(.large)
-                } else {
-                    Image(systemName: "questionmark.circle")
-                        .font(.system(size: 44))
-                        .foregroundStyle(.secondary)
-                    Text("无法识别分享内容")
-                        .font(.headline)
-                    Text("支持分享 GitHub 仓库、软件源链接、IPA 直链或关键词文本到 Getipa。")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .multilineTextAlignment(.center)
+                    .padding(.horizontal)
                 }
 
                 if let errorMessage = model.errorMessage {
@@ -253,10 +463,10 @@ struct ShareView: View {
                         .font(.caption)
                         .foregroundStyle(.red)
                         .multilineTextAlignment(.center)
+                        .padding(.horizontal)
                 }
-                Spacer()
             }
-            .padding(24)
+            .padding(.vertical)
             .navigationTitle("Getipa")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -264,6 +474,33 @@ struct ShareView: View {
                     Button("取消", action: onCancel)
                 }
             }
+        }
+    }
+
+    private var supportText: String {
+        "支持 IPA/TIPA 文件导入、TXT/MD 链接清单、GitHub 仓库/Release、软件源与 IPA 直链；打开 Getipa 后勾选确认再处理，不会静默执行。"
+    }
+
+    private func icon(for item: ShareRawItem) -> String {
+        switch item.kind {
+        case .url: return "link"
+        case .text: return "text.quote"
+        case .unsupportedFile: return "xmark.circle"
+        case .file:
+            return ["txt", "md"].contains(item.fileExtension)
+                ? "doc.text" : "shippingbox"
+        }
+    }
+
+    private func title(for item: ShareRawItem) -> String {
+        switch item.kind {
+        case .text:
+            let firstLine = item.value
+                .split(whereSeparator: { $0.isNewline })
+                .first.map(String.init) ?? item.value
+            return String(firstLine.prefix(80))
+        default:
+            return item.value
         }
     }
 }

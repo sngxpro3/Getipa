@@ -11,6 +11,8 @@ final class LibraryStore: ObservableObject {
     @Published private(set) var tracked: [TrackedItem] = []
     @Published private(set) var isCheckingUpdates = false
     @Published var lastCheckMessage: String?
+    /// 本地数据解码失败时的提示（原文件已备份改名，不静默丢记录）。
+    @Published var dataWarning: String?
     /// 最近一次检查结果（v1.4.7）：供快捷指令如实播报失败/限流/无监控，
     /// 不再把检查失败误报成「无更新」。
     struct CheckOutcome {
@@ -25,8 +27,12 @@ final class LibraryStore: ObservableObject {
     private let api = GitHubAPI.shared
 
     private init() {
-        downloads = Self.load([DownloadedItem].self, file: "downloads.json") ?? []
-        tracked = Self.load([TrackedItem].self, file: "tracked.json") ?? []
+        var warnings: [String] = []
+        downloads = Self.load([DownloadedItem].self, file: "downloads.json",
+                              warnings: &warnings) ?? []
+        tracked = Self.load([TrackedItem].self, file: "tracked.json",
+                            warnings: &warnings) ?? []
+        if !warnings.isEmpty { dataWarning = warnings.joined(separator: "\n") }
         migrateChannelsIfNeeded()
         ensureSelfTracked()
         // 打开 App 后角标与已持久化的待更新数对齐
@@ -102,12 +108,23 @@ final class LibraryStore: ObservableObject {
         return dir
     }
 
-    private static func load<T: Decodable>(_ type: T.Type, file: String) -> T? {
+    /// 解码失败不静默清空：原文件改名备份（.bak-<时间戳>）后空载并提示，
+    /// 记录可人工找回；文件不存在则正常返回 nil。
+    private static func load<T: Decodable>(_ type: T.Type, file: String,
+                                           warnings: inout [String]) -> T? {
         let url = documentsDirectory.appendingPathComponent(file)
         guard let data = try? Data(contentsOf: url) else { return nil }
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
-        return try? decoder.decode(T.self, from: data)
+        if let decoded = try? decoder.decode(T.self, from: data) {
+            return decoded
+        }
+        let stamp = Int(Date().timeIntervalSince1970)
+        let backup = documentsDirectory
+            .appendingPathComponent("\(file).bak-\(stamp)")
+        try? FileManager.default.copyItem(at: url, to: backup)
+        warnings.append("本地记录 \(file) 读取失败，已备份为 \(backup.lastPathComponent)，本次以空记录启动。")
+        return nil
     }
 
     private func save<T: Encodable>(_ value: T, file: String) {
@@ -144,10 +161,22 @@ final class LibraryStore: ObservableObject {
         // 下载链接命中已有源条目）不走 GitHub upsert：源条目由
         // trackSourceDownloaded 维护，避免生成一条 GitHub 形态的重复条目
         // 或覆盖源条目的指纹/源字段。下载记录本身照常保留。
-        guard !isSourceDownloadRecord(item) else { return }
+        // 外部导入与直链下载（owner=external）不生成 GitHub 监控条目，
+        // 避免伪造 owner 误报更新/占角标（v1.5.4 顺带修直链旧问题）。
+        guard !item.isExternalImport,
+              item.owner.lowercased() != "external",
+              !isSourceDownloadRecord(item) else { return }
         upsertTracked(owner: item.owner, repo: item.repo, repoFullName: item.repoFullName,
                       avatarURL: item.avatarURL, knownTag: item.tag,
                       assetName: item.assetName, digest: item.sha256, favorite: nil)
+    }
+
+    /// 外部导入独立入口（分享/文档导入）：只登记已下载，
+    /// 不经 addDownload/upsertTracked，不污染更新监控。
+    func addExternalImport(_ item: DownloadedItem) {
+        downloads.removeAll { $0.id == item.id }
+        downloads.insert(item, at: 0)
+        persistDownloads()
     }
 
     /// 下载记录是否属于软件源（合成标记或命中已有源条目）。

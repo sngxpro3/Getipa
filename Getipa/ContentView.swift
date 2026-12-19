@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 struct ContentView: View {
     @ObservedObject private var library = LibraryStore.shared
@@ -6,6 +7,7 @@ struct ContentView: View {
     @ObservedObject private var downloads = DownloadManager.shared
     @ObservedObject private var selfUpdate = SelfUpdateManager.shared
     @ObservedObject private var router = ActionRouter.shared
+    @ObservedObject private var shareImport = ShareImportManager.shared
     @State private var shareItem: ShareItem?
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.verticalSizeClass) private var verticalSizeClass
@@ -32,8 +34,36 @@ struct ContentView: View {
         .task {
             // 打开 App 时检查一次更新（含 Getipa 自身新版弹窗判定）。
             await selfUpdate.checkOnLaunch()
+            // 分享待处理批次（跳转失败保留的）启动时提示，与自更新弹窗排队。
+            shareImport.scanPendingBatches()
         }
-        .onOpenURL { router.handle(url: $0) }
+        .onReceive(NotificationCenter.default.publisher(
+            for: UIApplication.didBecomeActiveNotification)) { _ in
+            shareImport.scanPendingBatches()
+            shareImport.presentNextIfPossible()
+        }
+        .onChange(of: selfUpdate.promptTag) { _ in
+            shareImport.presentNextIfPossible()
+        }
+        .onOpenURL { url in
+            if url.isFileURL {
+                // 文档类型兜底：文件 App「用 Getipa 打开」。
+                shareImport.handleDocument(url: url)
+            } else {
+                router.handle(url: url)
+            }
+        }
+        .sheet(item: $shareImport.presenting) { presentation in
+            ShareBatchView(presentation: presentation)
+        }
+        .alert("本地记录提示", isPresented: Binding(
+            get: { library.dataWarning != nil },
+            set: { if !$0 { library.dataWarning = nil } }
+        )) {
+            Button("知道了", role: .cancel) { library.dataWarning = nil }
+        } message: {
+            Text(library.dataWarning ?? "")
+        }
         .sheet(item: $router.repoDetailItem) { item in
             NavigationStack { DetailView(item: item) }
         }

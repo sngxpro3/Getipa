@@ -270,4 +270,76 @@ final class GetipaTests: XCTestCase {
         XCTAssertNil(legacy.iconURL)
         XCTAssertNil(legacy.style)
     }
+
+    // MARK: - 分享批次（v1.5.4）
+
+    func testShareExtractLinksDedupeAndPunctuation() {
+        let text = "看 https://github.com/owner/repo/releases，好 https://github.com/owner/repo/releases 还有 altstore://source?url=https://example.com/apps.json。"
+        let result = ShareTextTools.extractLinks(from: text)
+        XCTAssertEqual(result.links.count, 2)
+        XCTAssertTrue(result.links[0].contains("github.com/owner/repo"))
+        XCTAssertTrue(result.links[1].hasPrefix("altstore://"))
+        XCTAssertEqual(result.truncated, 0)
+    }
+
+    func testShareSanitizedFileNamePreventsTraversal() {
+        XCTAssertEqual(ShareTextTools.sanitizedFileName("../../etc/passwd.ipa"),
+                       "passwd.ipa")
+        XCTAssertEqual(ShareTextTools.sanitizedFileName("a/b\\c.ipa"), "c.ipa")
+    }
+
+    func testShareBatchInlineRoundTrip() {
+        let manifest = ShareBatchManifest(items: [
+            ShareRawItem(kind: .url, value: "https://github.com/owner/repo"),
+            ShareRawItem(kind: .text, value: "关键词"),
+        ])
+        let url = manifest.inlineRouteURL()
+        XCTAssertNotNil(url)
+        let data = URLComponents(url: url!, resolvingAgainstBaseURL: false)?
+            .queryItems?.first { $0.name == "data" }?.value
+        let decoded = data.flatMap { ShareBatchManifest.decodeInline($0) }
+        XCTAssertEqual(decoded?.items.count, 2)
+        XCTAssertEqual(decoded?.id, manifest.id)
+    }
+
+    func testDownloadedItemOldDataDecodeAndExternalID() throws {
+        // 旧版 downloads.json 无 originKind 字段，必须兼容解码。
+        let oldJSON = """
+        [{"owner":"o","repo":"r","repoFullName":"o/r","tag":"v1",
+          "assetName":"a.ipa","fileName":"a.ipa","size":1,"sha256":null,
+          "checksumOK":null,"downloadURL":"https://example.com/a.ipa",
+          "downloadedAt":"2026-12-19T00:00:00Z","avatarURL":null}]
+        """
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        let items = try decoder.decode([DownloadedItem].self,
+                                       from: Data(oldJSON.utf8))
+        XCTAssertNil(items.first?.originKind)
+        XCTAssertEqual(items.first?.id, "o/r/v1/a.ipa")
+
+        let sha = String(repeating: "a", count: 64)
+        let external = DownloadedItem(
+            owner: "external", repo: "import", repoFullName: "外部导入",
+            tag: "", assetName: "a.ipa", fileName: "a.ipa", size: 1,
+            sha256: sha, checksumOK: nil, downloadURL: "",
+            downloadedAt: Date(), avatarURL: nil,
+            originKind: DownloadedItem.externalImportOrigin)
+        XCTAssertTrue(external.isExternalImport)
+        XCTAssertEqual(external.id, "external/aaaaaaaaaaaaaaaa")
+    }
+
+    func testShareClassifierMainRules() {
+        if case .openRepo(let owner, let repo) =
+            ShareClassifierMain.classify(
+                urlString: "https://github.com/owner/repo/releases").action {
+            XCTAssertEqual(owner, "owner")
+            XCTAssertEqual(repo, "repo")
+        } else { XCTFail("Release 页应进详情") }
+        if case .download = ShareClassifierMain.classify(
+            urlString: "https://example.com/app.tipa").action {
+        } else { XCTFail("TIPA 直链应转下载") }
+        if case .addSource = ShareClassifierMain.classify(
+            urlString: "https://example.com/apps.json").action {
+        } else { XCTFail("JSON 应预览加源") }
+    }
 }

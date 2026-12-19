@@ -13,7 +13,7 @@
 [![License](https://img.shields.io/badge/License-Apache--2.0-blue?style=for-the-badge)](https://github.com/sngxpro3/Getipa)
 [![Stars](https://img.shields.io/github/stars/sngxpro3/Getipa?style=for-the-badge&color=f59e0b)](https://github.com/sngxpro3/Getipa/stargazers)
 
-当前版本 **v1.5.3 (35)** · 开发者 **公众号少年歌行pro**
+当前版本 **v1.5.4 (36)** · 开发者 **公众号少年歌行pro**
 
 > 📢 **欢迎加入少年歌行 Telegram 频道：[@sngxpost](https://t.me/sngxpost)**
 > 频道持续更新 iOS 开源项目、IPA 分享、工具资讯与教程，Getipa 新版本第一时间发布。
@@ -347,6 +347,14 @@ Getipa 通过 `LSApplicationQueriesSchemes`（含 `loadcontroller`）检测 LCSi
 ## 📝 更新日志
 
 > 维护约定：每个版本发布时在此逐项详细记录新增功能与优化（中文条目、写清用户可见的变化），便于转发与抄录；新版本条目加在最上方，历史条目不删改。
+
+### v1.5.4 (36)
+
+- 📤 **分享全面升级**：分享激活全开，所有 App/页面的分享菜单都能找到 Getipa；扩展只收集、主 App 统一分类，多链接/多文件/混合分享进批量确认页勾选一次处理，结果逐项汇总，失败保留待处理可重试
+- 📁 **文件分享导入**：IPA/TIPA 文件分享转入「已下载」并标记外部导入（哈希唯一 ID、同名自动改名、同文件跳过）；TXT/MD 不收文件本身，只读内容提取链接逐条处理；其他格式逐项显示不支持。文件 App 里也可用 Getipa 打开 IPA/TIPA/TXT/MD
+- 🔗 **链接分类定版**：GitHub 仓库/Release 页进项目详情，JSON/可嗅探网页串行预览（含应用数）确认后加自定义源，IPA/TIPA 直链转入下载，普通网页嗅探不到应用明确提示不支持不误判；单批链接/文件各上限 20、文本提取上限 50，超限明示分批
+- 🛡️ **签名三级降级**：有 App Group 权限全功能；扩展在但容器不可读时链接/文本照常、文件提示改用文档打开；扩展被剥（ID 签等）主功能全部正常。跳转失败批次保留，手动打开 Getipa 提示待处理
+- 🗄️ **数据防线**：已下载新增外部导入标记（旧数据兼容、降级安全），外部导入与直链下载不再污染更新监控；本地记录读取失败先备份改名再提示，不静默丢记录
 
 ### v1.5.3 (35)
 

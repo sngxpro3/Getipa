@@ -317,6 +317,7 @@ struct DownloadsView: View {
 
     /// 来源副标题：源记录标注「软件源」，tag 为空时不拼空版本。
     private func originText(_ item: DownloadedItem) -> String {
+        if item.isExternalImport { return "外部导入" }
         let tag = item.tag.trimmingCharacters(in: .whitespaces)
         if isSourceDownload(item) {
             return tag.isEmpty ? "\(item.repoFullName) · 软件源"
@@ -506,7 +507,7 @@ struct DownloadsView: View {
                         .foregroundStyle(.secondary)
                 }
                 Spacer()
-                if !isSourceDownload(item) {
+                if !isSourceDownload(item), !item.isExternalImport {
                     Image(systemName: "chevron.right")
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(.tertiary)
@@ -544,7 +545,7 @@ struct DownloadsView: View {
         // 整行点击进项目版本下载详情；行内按钮与左滑删除不受影响。
         // 软件源下载记录没有 GitHub 仓库，行不可点（分享/删除按钮照常）。
         .background {
-            if !isSourceDownload(item) {
+            if !isSourceDownload(item), !item.isExternalImport {
                 NavigationLink {
                     ProjectDetailLoaderView(owner: item.owner, repo: item.repo,
                                             fullName: item.repoFullName)

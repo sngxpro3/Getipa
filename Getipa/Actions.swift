@@ -777,7 +777,6 @@ struct ShortcutCenterView: View {
 /// 同一 Intent 无法条件返回 dialog（nil 不是 IntentDialog），故拆分。
 struct SpokenCheckUpdatesIntent: AppIntent {
     static var title: LocalizedStringResource = "语音检查更新"
-    static var isDiscoverable = false
     func perform() async throws -> some IntentResult & ProvidesDialog {
         let outcome = await RefreshUpdatesIntent.execute(
             notifyApp: true, autoDownload: false, notifyWhenNoUpdate: false)
@@ -787,7 +786,6 @@ struct SpokenCheckUpdatesIntent: AppIntent {
 
 struct SpokenUpdateListIntent: AppIntent {
     static var title: LocalizedStringResource = "语音待更新名单"
-    static var isDiscoverable = false
     func perform() async throws -> some IntentResult & ProvidesDialog {
         let updates = await MainActor.run { LibraryStore.shared.updatesAvailable }
         let names = updates.map { "\($0.repoFullName) \($0.latestTag ?? "")" }

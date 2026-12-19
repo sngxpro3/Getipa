@@ -13,7 +13,7 @@
 [![License](https://img.shields.io/badge/License-Apache--2.0-blue?style=for-the-badge)](https://github.com/sngxpro3/Getipa)
 [![Stars](https://img.shields.io/github/stars/sngxpro3/Getipa?style=for-the-badge&color=f59e0b)](https://github.com/sngxpro3/Getipa/stargazers)
 
-当前版本 **v1.5.2 (34)** · 开发者 **公众号少年歌行pro**
+当前版本 **v1.5.3 (35)** · 开发者 **公众号少年歌行pro**
 
 > 📢 **欢迎加入少年歌行 Telegram 频道：[@sngxpost](https://t.me/sngxpost)**
 > 频道持续更新 iOS 开源项目、IPA 分享、工具资讯与教程，Getipa 新版本第一时间发布。
@@ -347,6 +347,10 @@ Getipa 通过 `LSApplicationQueriesSchemes`（含 `loadcontroller`）检测 LCSi
 ## 📝 更新日志
 
 > 维护约定：每个版本发布时在此逐项详细记录新增功能与优化（中文条目、写清用户可见的变化），便于转发与抄录；新版本条目加在最上方，历史条目不删改。
+
+### v1.5.3 (35)
+
+- 📤 **分享扩展跳转修复**：修复点「在 Getipa 中打开」什么都不发生——iOS 18 起废弃的 openURL: 在扩展内被系统强制返回 false，改用现代 openURL:options:completionHandler: 级联尝试（UIWindowScene → UIApplication → extensionContext），以真实回调判定成功/失败，失败明确提示手动打开，不再无回应
 
 ### v1.5.2 (34)
 

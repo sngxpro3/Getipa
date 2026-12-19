@@ -96,42 +96,92 @@ final class ShareViewController: UIViewController {
             model.errorMessage = "链接构造失败，请复制链接后在 Getipa 内打开。"
             return
         }
-        if openViaResponderChain(url) {
-            // 给系统留出切到主 App 的时间再结束扩展，避免打开被取消。
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
-                self?.complete()
-            }
-            return
+        // iOS 18 起废弃的 openURL: 在扩展里被系统强制返回 false
+        // （真机现象：点「在 Getipa 中打开」什么都不发生），必须改用
+        // 现代 openURL:options:completionHandler:，并以真实回调判定
+        // 成功/失败，不能再假设调用即成功。级联尝试：
+        // UIWindowScene → UIApplication（响应链）→ extensionContext。
+        var candidates: [AnyObject] = []
+        if let scene = view.window?.windowScene {
+            candidates.append(scene)
         }
-        // 兜底：extensionContext.open（部分系统版本/扩展类型可用）。
-        extensionContext?.open(url) { [weak self] success in
-            DispatchQueue.main.async {
-                if success {
-                    self?.complete()
-                } else {
-                    self?.model.errorMessage =
-                        "无法自动打开 Getipa，请手动打开 Getipa 后重试分享。"
-                }
-            }
-        }
-    }
-
-    /// 扩展内 UIApplication.shared 不可用；沿响应链找到 UIApplication
-    /// 并调用 openURL: 打开 getipa:// 路由（分享扩展打开宿主 App 的
-    /// 通行做法，extensionContext.open 对 share-services 不保证可用）。
-    private func openViaResponderChain(_ url: URL) -> Bool {
-        let selector = NSSelectorFromString("openURL:")
         var responder: UIResponder? = self
         while let current = responder {
-            if current.responds(to: selector),
-               !(current is UIViewController),
-               !(current is UIView) {
-                _ = current.perform(selector, with: url)
-                return true
+            if current is UIWindowScene || current is UIApplication {
+                if !candidates.contains(where: { $0 === current }) {
+                    candidates.append(current)
+                }
             }
             responder = current.next
         }
-        return false
+
+        var finished = false
+        func finish(_ success: Bool) {
+            guard !finished else { return }
+            finished = true
+            if success {
+                // 给系统留出切到主 App 的时间再结束扩展，避免打开被取消。
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
+                    self?.complete()
+                }
+            } else {
+                model.errorMessage =
+                    "无法自动打开 Getipa，请手动打开 Getipa 后重试分享。"
+            }
+        }
+
+        func attempt(_ index: Int) {
+            guard !finished else { return }
+            guard index < candidates.count else {
+                // 兜底：extensionContext.open（share-services 不保证可用）。
+                extensionContext?.open(url) { success in
+                    DispatchQueue.main.async { finish(success) }
+                }
+                return
+            }
+            // 单次尝试 2 秒无回调视为失败，继续下一候选，避免无回应。
+            var callbackFired = false
+            let timeout = DispatchWorkItem {
+                guard !callbackFired else { return }
+                callbackFired = true
+                attempt(index + 1)
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2, execute: timeout)
+            let invoked = invokeOpen(on: candidates[index], url: url) { success in
+                DispatchQueue.main.async {
+                    guard !callbackFired else { return }
+                    callbackFired = true
+                    timeout.cancel()
+                    if success { finish(true) } else { attempt(index + 1) }
+                }
+            }
+            if !invoked {
+                timeout.cancel()
+                callbackFired = true
+                attempt(index + 1)
+            }
+        }
+        attempt(0)
+    }
+
+    /// 扩展内 UIApplication.shared / UIScene.open 编译期不可用，
+    /// 经 ObjC 运行时动态调用现代 openURL:options:completionHandler:
+    /// （废弃的 openURL: 自 iOS 18 起在扩展内被强制返回 false）。
+    private func invokeOpen(on target: AnyObject, url: URL,
+                            completion: @escaping (Bool) -> Void) -> Bool {
+        let selector = NSSelectorFromString("openURL:options:completionHandler:")
+        guard let object = target as? NSObject,
+              object.responds(to: selector) else {
+            return false
+        }
+        typealias Completion = @convention(block) (Bool) -> Void
+        typealias Method = @convention(c) (AnyObject, Selector, URL,
+                                           NSDictionary?, Completion?) -> Void
+        let method = unsafeBitCast(object.method(for: selector), to: Method.self)
+        method(object, selector, url, nil) { success in
+            completion(success)
+        }
+        return true
     }
 
     private func complete() {

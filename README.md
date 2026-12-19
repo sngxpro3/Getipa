@@ -1,6 +1,8 @@
 <div align="center">
 
-# 📦 Getipa
+<img src="Getipa/Assets.xcassets/AppIcon.appiconset/AppIcon-180.png" alt="Getipa" width="128">
+
+# Getipa
 
 **轻量版 IPA 商店客户端（iOS）**
 

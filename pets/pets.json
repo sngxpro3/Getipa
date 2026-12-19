@@ -24,6 +24,18 @@
       "download": "atlas-calian.zip",
       "type": "atlas",
       "credit": "形象来自 senyo888/codex-pets，CC BY 4.0"
+    },
+    {
+      "id": "atlas-whalechan",
+      "name": "鲸鱼娘",
+      "persona": "蓝发鲸尾女仆",
+      "description": "摇着鲸尾的蓝发桌面伙伴，骑鲸横移、抱电脑忙碌、思考冒泡。由上游主题动画抽帧转图集。",
+      "version": "1.0.0",
+      "size": 614932,
+      "preview": "atlas-whalechan-preview.png",
+      "download": "atlas-whalechan.zip",
+      "type": "atlas",
+      "credit": "形象来自 rullerzhou-afk/clawd-on-desk 鲸鱼娘主题（鹿鹿制作，原始素材署名 ZipZipPipe、上善无形，上游 Neko3000/deepseek-whalechan），CC BY-NC-SA 4.0，非商业使用；抽帧缩放改编，相同协议发布"
     }
   ]
 }

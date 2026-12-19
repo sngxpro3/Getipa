@@ -419,27 +419,6 @@ struct DownloadHistoryIntent: AppIntent {
 
 // MARK: - AppShortcuts 预置与 Siri 语音（v1.4.4，iOS 16+）
 
-struct GetipaShortcuts: AppShortcutsProvider {
-    static var appShortcuts: [AppShortcut] {
-        AppShortcut(
-            intent: RefreshUpdatesIntent(),
-            phrases: [
-                "用 \(.applicationName) 检查更新",
-                "\(.applicationName) 有更新吗",
-                "检查 \(.applicationName) 监控项目更新",
-            ],
-            shortTitle: "检查更新",
-            systemImageName: "arrow.triangle.2.circlepath")
-        AppShortcut(
-            intent: CheckAllUpdatesIntent(),
-            phrases: [
-                "\(.applicationName) 待更新名单",
-                "用 \(.applicationName) 读待更新名单",
-            ],
-            shortTitle: "待更新名单",
-            systemImageName: "list.bullet")
-    }
-}
 
 // MARK: - 快捷指令中心（v1.4.4）
 

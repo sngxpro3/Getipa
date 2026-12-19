@@ -1,7 +1,7 @@
 import SwiftUI
 import UIKit
 
-// MARK: - 桌宠（v1.3.8 重构命中层）
+// MARK: - 桌宠（v1.3.9 重构命中层）
 // 素材不内置 IPA：远程清单 pets.json + preview 免下载预览，
 // 选择才下载素材包解压到 Application Support/pets/<id>/。
 // 新增形象只加清单条目，不用发 App 新版。
@@ -134,6 +134,9 @@ final class PetManager: ObservableObject {
             if isSelectedInstalled {
                 loadMetaAndFrames(action: "idle")
                 showBubbleIfNeeded()
+                if let entry = selectedEntry, hasUpdate(entry) {
+                    await download(entry, silent: true)
+                }
             } else if let entry = selectedEntry
                         ?? manifest.first(where: { $0.id == Self.defaultPetID }) {
                 await download(entry, silent: true)
@@ -324,6 +327,22 @@ final class PetManager: ObservableObject {
         }
     }
 
+    /// 设置页动作预览：读当前形象指定动作帧（不切换悬浮层状态）。
+    func previewFrames(action: String) -> (frames: [UIImage], fps: Double) {
+        let dir = Self.directory(for: selectedID)
+        let metaURL = dir.appendingPathComponent("pet.json")
+        guard let data = try? Data(contentsOf: metaURL),
+              let decoded = try? JSONDecoder().decode(PetPackMeta.self, from: data),
+              let spec = decoded.actions[action] else { return ([], 6) }
+        var loaded: [UIImage] = []
+        for index in 0..<spec.frames {
+            let url = dir.appendingPathComponent(
+                String(format: "frames/%@/%03d.png", action, index))
+            if let image = UIImage(contentsOfFile: url.path) { loaded.append(image) }
+        }
+        return (loaded, min(max(1, spec.fps), action == "drag" ? 8 : 12))
+    }
+
     /// 切换动作并预解码该动作帧；动作不存在回退 idle。
     func setAction(_ action: String) {
         guard action != currentAction || frames.isEmpty else { return }
@@ -346,7 +365,8 @@ final class PetManager: ObservableObject {
         guard let spec = meta.actions[resolved] else { return }
         currentAction = resolved
         let tempo = meta.tempo ?? Self.tempos[selectedID] ?? 1.0
-        currentFPS = max(1, spec.fps * tempo)
+        let cappedTempo = min(max(tempo, 0.7), 1.2)
+        currentFPS = min(max(1, spec.fps * cappedTempo), resolved == "drag" ? 8 : 12)
         var loaded: [UIImage] = []
         for index in 0..<spec.frames {
             let name = String(format: "%03d.png", index)
@@ -359,252 +379,312 @@ final class PetManager: ObservableObject {
     }
 }
 
-// MARK: - 悬浮层
+// MARK: - 悬浮层（v1.3.9 UIKit 独立窗口重构）
+// 借鉴 LCUpdateChecker 的机制与参数（keyWindow 悬浮 + 原生帧动画 +
+// 吸边留 40% + 定时探头），不拷贝其代码：独立 UIWindow 高于主窗，
+// hitTest 只在宠物图区域返回、其余全部穿透，绕开 SwiftUI overlay
+// 两次命中坑（全屏拦截 / offset 点不到）。
 
 struct PetOverlayView: View {
-    @ObservedObject private var pet = PetManager.shared
-    @ObservedObject private var downloads = DownloadManager.shared
-    @ObservedObject private var library = LibraryStore.shared
-    @ObservedObject private var settings = AppSettings.shared
-    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
-    @Environment(\.verticalSizeClass) private var verticalSizeClass
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.scenePhase) private var scenePhase
-
-    @AppStorage("petPosX") private var posX: Double = 0.86
-    @AppStorage("petPosY") private var posY: Double = 0.72
-    @AppStorage("petDockEdge") private var dockEdge: Int = 0 // 0 无 1 左 2 右
-
-    @State private var frameIndex = 0
-    @State private var dragOffset: CGSize = .zero
-    @State private var isDragging = false
-    @State private var tapUntil: Date = .distantPast
-    @State private var doneUntil: Date = .distantPast
-    @State private var lastInteraction = Date()
-    @State private var lastPeek = Date()
-    @State private var peeking = false
-    @State private var keyboardHeight: CGFloat = 0
-    @State private var previousFrame: UIImage?
-    @State private var fadeOpacity: Double = 1
-
-    private var isWide: Bool {
-        AdaptiveLayout.isWide(horizontal: horizontalSizeClass,
-                              vertical: verticalSizeClass)
-    }
-    private var petSize: CGFloat { isWide ? 264 : 208 } // 放大一倍
     var body: some View {
-        // v1.3.8 重构命中层（两次教训）：
-        // v1.3.6：contentShape 挂在 .position 之后 -> 命中区撑满全屏，挡所有 UI。
-        // v1.3.8：外层 frame 只有 petSize，offset 把图移出父容器边界，
-        //         触摸进不了子视图 -> 桌宠点不到、拖不动。
-        // 正确姿势：全屏 GeometryReader 容器本身无背景/无 contentShape/无手势，
-        // 只命中子视图内容区；宠物视图 frame 严格 = 宠物图大小，
-        // contentShape + 手势先挂宠物本体，.position(center) 最后定位，
-        // 命中矩形随之落在宠物图位置，层外点击穿透下层 UI。
-        GeometryReader { geo in
-            if pet.isEnabled, !pet.frames.isEmpty {
-                petBody(in: geo.size)
+        Color.clear
+            .frame(width: 0, height: 0)
+            .allowsHitTesting(false)
+            .task {
+                PetManager.shared.startIfNeeded()
+                PetWindowController.shared.start()
             }
+    }
+}
+
+private final class PassthroughViewController: UIViewController {
+    weak var petView: UIView?
+    override func loadView() {
+        let v = PassthroughView()
+        v.backgroundColor = .clear
+        v.isOpaque = false
+        view = v
+    }
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        (view as? PassthroughView)?.petView = petView
+        PetWindowController.shared.layoutPet()
+    }
+}
+
+private final class PassthroughView: UIView {
+    weak var petView: UIView?
+    override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+        guard let petView, !petView.isHidden,
+              petView.frame.contains(point) else { return nil }
+        return petView
+    }
+}
+
+@MainActor
+final class PetWindowController: NSObject {
+    static let shared = PetWindowController()
+    private let pet = PetManager.shared
+    private var window: UIWindow?
+    private let petView = UIImageView()
+    private let bubbleLabel = UILabel()
+    private var timer: Timer?
+    private var started = false
+
+    private var posX: Double {
+        get { UserDefaults.standard.object(forKey: "petPosX") as? Double ?? 0.86 }
+        set { UserDefaults.standard.set(newValue, forKey: "petPosX") }
+    }
+    private var posY: Double {
+        get { UserDefaults.standard.object(forKey: "petPosY") as? Double ?? 0.72 }
+        set { UserDefaults.standard.set(newValue, forKey: "petPosY") }
+    }
+    private var dockEdge: Int {
+        get { UserDefaults.standard.integer(forKey: "petDockEdge") }
+        set { UserDefaults.standard.set(newValue, forKey: "petDockEdge") }
+    }
+
+    private var isDragging = false
+    private var dragStartCenter: CGPoint = .zero
+    private var tapUntil = Date.distantPast
+    private var doneUntil = Date.distantPast
+    private var lastInteraction = Date()
+    private var lastPeek = Date()
+    private var peeking = false
+    private var keyboardHeight: CGFloat = 0
+    private var shownAction = ""
+    private var shownPetID = ""
+    private var lastCompletedSeen: String?
+    private var jumpTask: Task<Void, Never>?
+
+    private var petSize: CGFloat {
+        let wide = window?.traitCollection.horizontalSizeClass == .regular
+            && window?.traitCollection.verticalSizeClass == .regular
+        return wide ? 264 : 208 // 放大一倍（sngx 定版）
+    }
+
+    func start() {
+        guard !started else { return }
+        started = true
+        guard let scene = UIApplication.shared.connectedScenes
+            .compactMap({ $0 as? UIWindowScene }).first else {
+            started = false
+            return
         }
-        .task { pet.startIfNeeded() }
-        .onReceive(NotificationCenter.default.publisher(
-            for: UIResponder.keyboardWillShowNotification)) { note in
-            if let frame = note.userInfo?[
-                UIResponder.keyboardFrameEndUserInfoKey] as? CGRect {
-                keyboardHeight = frame.height
-            }
+        let win = UIWindow(windowScene: scene)
+        win.frame = scene.coordinateSpace.bounds
+        win.windowLevel = .normal + 1
+        win.backgroundColor = .clear
+        win.isOpaque = false
+        let vc = PassthroughViewController()
+        win.rootViewController = vc
+        petView.contentMode = .scaleAspectFit
+        petView.isUserInteractionEnabled = true
+        petView.layer.shadowColor = UIColor.black.cgColor
+        petView.layer.shadowOpacity = 0.12
+        petView.layer.shadowRadius = 8
+        petView.layer.shadowOffset = CGSize(width: 0, height: 4)
+        petView.accessibilityLabel = "桌宠"
+        petView.accessibilityTraits = .button
+        vc.view.addSubview(petView)
+        vc.petView = petView
+        bubbleLabel.font = .preferredFont(forTextStyle: .caption1)
+        bubbleLabel.numberOfLines = 0
+        bubbleLabel.textAlignment = .center
+        bubbleLabel.backgroundColor = UIColor.systemBackground.withAlphaComponent(0.95)
+        bubbleLabel.layer.cornerRadius = 12
+        bubbleLabel.layer.masksToBounds = true
+        bubbleLabel.isHidden = true
+        vc.view.addSubview(bubbleLabel)
+        let pan = UIPanGestureRecognizer(target: self, action: #selector(handlePan(_:)))
+        petView.addGestureRecognizer(pan)
+        let tap = UITapGestureRecognizer(target: self, action: #selector(handleTap))
+        tap.require(toFail: pan)
+        petView.addGestureRecognizer(tap)
+        window = win
+        win.isHidden = false
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(keyboardChanged(_:)),
+            name: UIResponder.keyboardWillShowNotification, object: nil)
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(keyboardChanged(_:)),
+            name: UIResponder.keyboardWillHideNotification, object: nil)
+        timer = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] _ in
+            Task { @MainActor in self?.tick() }
         }
-        .onReceive(NotificationCenter.default.publisher(
-            for: UIResponder.keyboardWillHideNotification)) { _ in
+        tick()
+    }
+
+    @objc private func keyboardChanged(_ note: Notification) {
+        if note.name == UIResponder.keyboardWillShowNotification,
+           let frame = note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect {
+            keyboardHeight = frame.height
+        } else {
             keyboardHeight = 0
         }
-        .onChange(of: downloads.lastCompletedMessage) { message in
-            if message != nil {
-                doneUntil = Date().addingTimeInterval(2.4)
-            }
-        }
+        layoutPet()
     }
 
-    @ViewBuilder
-    private func petBody(in size: CGSize) -> some View {
-        let center = centerPoint(in: size)
-        ZStack {
-            if let previousFrame, fadeOpacity < 1 {
-                Image(uiImage: previousFrame)
-                    .resizable().scaledToFit()
-                    .frame(width: petSize, height: petSize)
-                    .opacity(1 - fadeOpacity)
-            }
-            if let image = currentImage {
-                Image(uiImage: image)
-                    .resizable().scaledToFit()
-                    .frame(width: petSize, height: petSize)
-                    .opacity(fadeOpacity)
-            }
-            if let bubble = pet.bubbleText {
-                Text(bubble)
-                    .font(.caption)
-                    .padding(.horizontal, 10).padding(.vertical, 7)
-                    .background(Color(.systemBackground).opacity(0.95),
-                                in: RoundedRectangle(cornerRadius: 12))
-                    .shadow(color: .black.opacity(0.12), radius: 8, y: 4)
-                    .frame(width: 220)
-                    .offset(y: -petSize * 0.72)
-                    .allowsHitTesting(false)
-            }
-        }
-        .frame(width: petSize, height: petSize)
-        .scaleEffect(isDragging ? 1.05 : 1)
-        .rotationEffect(.degrees(isDragging
-                                 ? Double(dragOffset.width) * 0.04 : 0))
-        .opacity(dockEdge != 0 && !peeking && !isDragging ? 0.85 : 1)
-        .shadow(color: .black.opacity(0.12), radius: 8, y: 4)
-        // 命中矩形严格 = 宠物图（petSize），手势挂本体；
-        // .position 最后定位，命中区随宠物图走，不扩大、不错位。
-        .contentShape(Rectangle())
-        .gesture(dragGesture(in: size))
-        .onTapGesture { handleTap() }
-        .position(center)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("桌宠\(pet.selectedName)，双击打开桌宠设置")
-        .accessibilityAddTraits(.isButton)
-        .task(id: pet.currentAction + pet.selectedID) { await animate() }
-        .task { await stateLoop() }
-    }
-
-    private var currentImage: UIImage? {
-        guard !pet.frames.isEmpty else { return nil }
-        return pet.frames[frameIndex % pet.frames.count]
-    }
-
-    private func centerPoint(in size: CGSize) -> CGPoint {
+    func layoutPet() {
+        guard let window, !isDragging else { return }
+        let size = window.bounds.size
+        guard size.width > 0 else { return }
         let half = petSize / 2
-        var x = CGFloat(posX) * size.width + dragOffset.width
-        var y = CGFloat(posY) * size.height + dragOffset.height
-        // 吸边只留 40% 可见；探头时滑回全显。
-        if dockEdge != 0, !isDragging, !peeking, !reduceMotion {
+        var x = CGFloat(posX) * size.width
+        var y = CGFloat(posY) * size.height
+        if dockEdge != 0, !peeking, !UIAccessibility.isReduceMotionEnabled {
             x = dockEdge == 1 ? -half + petSize * 0.4
                               : size.width + half - petSize * 0.4
         }
-        // 钳位：旋转/折叠/分屏不越界；避底部 TabBar 中央与键盘。
+        let wide = petSize > 208
         let minY = half + 8
-        let maxY = size.height - half - (isWide ? 16 : 64) - keyboardHeight
+        let maxY = size.height - half - (wide ? 16 : 64) - keyboardHeight
         y = min(max(y, minY), max(minY, maxY))
-        if dockEdge == 0 || isDragging || peeking {
-            let minX = isWide ? half + 280 : half + 4 // regular 避侧栏
+        if dockEdge == 0 || peeking {
+            let minX = wide ? half + 280 : half + 4
             x = min(max(x, min(minX, size.width - half)), size.width - half - 4)
         }
-        return CGPoint(x: x, y: y)
+        petView.frame = CGRect(x: x - half, y: y - half,
+                               width: petSize, height: petSize)
+        petView.alpha = dockEdge != 0 && !peeking ? 0.9 : 1
+        bubbleLabel.frame = CGRect(x: x - 110, y: y - half - 64,
+                                   width: 220, height: 56)
     }
 
-    private func dragGesture(in size: CGSize) -> some Gesture {
-        DragGesture(minimumDistance: 6)
-            .onChanged { value in
-                isDragging = true
-                dockEdge = 0
-                dragOffset = value.translation
-                lastInteraction = Date()
-            }
-            .onEnded { value in
-                let endX = CGFloat(posX) * size.width + value.translation.width
-                let endY = CGFloat(posY) * size.height + value.translation.height
-                posX = Double(min(max(endX / size.width, 0.05), 0.95))
-                posY = Double(min(max(endY / size.height, 0.08), 0.92))
-                dragOffset = .zero
-                isDragging = false
-                lastInteraction = Date()
-                // 松手吸边：靠左右边缘 18% 内吸附。
-                withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) {
-                    if posX < 0.18 {
-                        dockEdge = 1
-                    } else if posX > 0.82 {
-                        dockEdge = 2
-                    } else {
-                        dockEdge = 0
-                    }
-                }
-                lastPeek = Date()
-            }
+    @objc private func handlePan(_ gesture: UIPanGestureRecognizer) {
+        guard let window else { return }
+        let translation = gesture.translation(in: window)
+        switch gesture.state {
+        case .began:
+            isDragging = true
+            dockEdge = 0
+            peeking = false
+            dragStartCenter = petView.center
+            lastInteraction = Date()
+            applyAction("drag")
+        case .changed:
+            petView.center = CGPoint(x: dragStartCenter.x + translation.x,
+                                     y: dragStartCenter.y + translation.y)
+            let tilt = min(max(Double(translation.x) * 0.03, -6), 6)
+            petView.transform = CGAffineTransform(scaleX: 1.03, y: 1.03)
+                .rotated(by: CGFloat(tilt * .pi / 180))
+            lastInteraction = Date()
+        case .ended, .cancelled:
+            isDragging = false
+            petView.transform = .identity
+            let size = window.bounds.size
+            posX = Double(min(max(petView.center.x / size.width, 0.05), 0.95))
+            posY = Double(min(max(petView.center.y / size.height, 0.08), 0.92))
+            lastInteraction = Date()
+            lastPeek = Date()
+            dockEdge = posX < 0.18 ? 1 : (posX > 0.82 ? 2 : 0)
+            UIView.animate(withDuration: 0.35, delay: 0,
+                           usingSpringWithDamping: 0.8,
+                           initialSpringVelocity: 0) { self.layoutPet() }
+            tick()
+        default:
+            break
+        }
     }
 
-    private func handleTap() {
+    @objc private func handleTap() {
         lastInteraction = Date()
         if pet.bubbleText != nil {
             pet.bubbleText = nil
+            bubbleLabel.isHidden = true
             return
         }
         if dockEdge != 0, !peeking {
-            // 点探头先恢复全显，再点才触发动作/跳转，防误触。
             peeking = true
             lastPeek = Date()
+            UIView.animate(withDuration: 0.3) { self.layoutPet() }
+            tick()
             return
         }
-        if !library.updatesAvailable.isEmpty {
-            settings.selectedTab = 3
-            return
-        }
+        // 先播点按动作（可感知），有更新再跳更新页。
         tapUntil = Date().addingTimeInterval(1.0)
-    }
-
-    /// 帧动画：按动作 fps 推进；后台停、减弱动态效果静态。
-    private func animate() async {
-        frameIndex = 0
-        guard !reduceMotion else { return }
-        while !Task.isCancelled {
-            let interval = 1.0 / max(1, pet.currentFPS)
-            try? await Task.sleep(
-                nanoseconds: UInt64(interval * 1_000_000_000))
-            guard scenePhase == .active else { continue }
-            if !pet.frames.isEmpty {
-                frameIndex = (frameIndex + 1) % pet.frames.count
+        applyAction("tap")
+        if !LibraryStore.shared.updatesAvailable.isEmpty {
+            jumpTask?.cancel()
+            jumpTask = Task {
+                try? await Task.sleep(nanoseconds: 900_000_000)
+                guard !Task.isCancelled else { return }
+                AppSettings.shared.selectedTab = 3
             }
         }
     }
 
-    /// 状态优先级：drag > done > downloading > update > tap > sleep > idle；
-    /// 吸边每 8 秒探头一次。
-    private func stateLoop() async {
-        while !Task.isCancelled {
-            try? await Task.sleep(nanoseconds: 250_000_000)
-            guard pet.isEnabled, scenePhase == .active else { continue }
-            let now = Date()
-            if dockEdge != 0, !isDragging, !reduceMotion {
-                if peeking, now.timeIntervalSince(lastPeek) > 2.4 {
-                    peeking = false
-                    lastPeek = now
-                } else if !peeking, now.timeIntervalSince(lastPeek) > 8 {
-                    peeking = true
-                    lastPeek = now
-                }
-            }
-            let action: String
-            if isDragging {
-                action = "drag"
-            } else if now < doneUntil {
-                action = "done"
-            } else if !downloads.progressByURL.isEmpty {
-                action = "downloading"
-            } else if !library.updatesAvailable.isEmpty {
-                action = "update"
-            } else if now < tapUntil {
-                action = "tap"
-            } else if dockEdge != 0, peeking {
-                action = "dock"
-            } else if now.timeIntervalSince(lastInteraction) > 180 {
-                action = "sleep"
-            } else {
-                action = "idle"
-            }
-            if action != pet.currentAction {
-                previousFrame = currentImage
-                fadeOpacity = 0
-                pet.setAction(action)
-                frameIndex = 0
-                withAnimation(.easeInOut(duration: 0.12)) {
-                    fadeOpacity = 1
-                }
+    private func applyAction(_ action: String) {
+        pet.setAction(action)
+        guard shownAction != pet.currentAction || shownPetID != pet.selectedID
+                || petView.animationImages?.count != pet.frames.count else { return }
+        shownAction = pet.currentAction
+        shownPetID = pet.selectedID
+        petView.stopAnimating()
+        if UIAccessibility.isReduceMotionEnabled || pet.frames.count <= 1 {
+            petView.animationImages = nil
+            petView.image = pet.frames.first
+        } else {
+            petView.animationImages = pet.frames
+            petView.animationDuration = Double(pet.frames.count) / max(1, pet.currentFPS)
+            petView.animationRepeatCount = 0
+            petView.image = pet.frames.first
+            petView.startAnimating()
+        }
+    }
+
+    /// 状态优先级：drag > done > tap > downloading > update > dock > sleep > idle
+    private func tick() {
+        guard let window else { return }
+        let visible = pet.isEnabled && !pet.frames.isEmpty
+        window.isHidden = !visible
+        petView.isHidden = !visible
+        guard visible else { return }
+        if UIApplication.shared.applicationState == .active {
+            petView.startAnimating()
+        } else {
+            petView.stopAnimating()
+            return
+        }
+        bubbleLabel.text = pet.bubbleText
+        bubbleLabel.isHidden = pet.bubbleText == nil
+        let now = Date()
+        if let message = DownloadManager.shared.lastCompletedMessage,
+           message != lastCompletedSeen {
+            lastCompletedSeen = message
+            doneUntil = now.addingTimeInterval(3)
+        }
+        if dockEdge != 0, !isDragging, !UIAccessibility.isReduceMotionEnabled {
+            if peeking, now.timeIntervalSince(lastPeek) > 2.4 {
+                peeking = false
+                lastPeek = now
+                UIView.animate(withDuration: 0.3) { self.layoutPet() }
+            } else if !peeking, now.timeIntervalSince(lastPeek) > 8 {
+                peeking = true
+                lastPeek = now
+                UIView.animate(withDuration: 0.3) { self.layoutPet() }
             }
         }
+        let action: String
+        if isDragging {
+            action = "drag"
+        } else if now < doneUntil {
+            action = "done"
+        } else if now < tapUntil {
+            action = "tap"
+        } else if !DownloadManager.shared.progressByURL.isEmpty {
+            action = "downloading"
+        } else if !LibraryStore.shared.updatesAvailable.isEmpty {
+            action = "update"
+        } else if dockEdge != 0 {
+            action = "dock"
+        } else if now.timeIntervalSince(lastInteraction) > 180 {
+            action = "sleep"
+        } else {
+            action = "idle"
+        }
+        applyAction(action)
+        if !isDragging { layoutPet() }
     }
 }
 
@@ -626,6 +706,15 @@ struct PetSettingsView: View {
                     .fixedSize(horizontal: false, vertical: true)
                 if let error = pet.downloadError {
                     Text(error).font(.caption).foregroundStyle(.red)
+                }
+            }
+
+            Section("动作预览（点动作名即播放，逐项验收）") {
+                if pet.isSelectedInstalled {
+                    PetActionPreviewView()
+                } else {
+                    Text("先下载一个形象后可预览全部动作。")
+                        .font(.caption).foregroundStyle(.secondary)
                 }
             }
             Section("选择形象（预览免下载，点选才下载素材包）") {
@@ -772,5 +861,58 @@ private struct PetPreviewImage: View {
                 }
             }
         }
+    }
+}
+
+
+/// 动作预览：设置页内播放当前形象各动作，证明动作存在且可感知。
+private struct PetActionPreviewView: View {
+    @ObservedObject private var pet = PetManager.shared
+    @State private var action = "idle"
+    @State private var frames: [UIImage] = []
+    @State private var fps: Double = 6
+    @State private var index = 0
+    private let actions: [(String, String)] = [
+        ("idle", "待机"), ("drag", "拖动"), ("dock", "吸边探头"),
+        ("tap", "点按"), ("update", "有更新"), ("downloading", "下载中"),
+        ("done", "下载完成"), ("sleep", "睡觉"),
+    ]
+    var body: some View {
+        VStack(spacing: 10) {
+            if !frames.isEmpty {
+                Image(uiImage: frames[index % frames.count])
+                    .resizable().scaledToFit()
+                    .frame(width: 180, height: 180)
+            }
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 72))], spacing: 8) {
+                ForEach(actions, id: \.0) { item in
+                    Button(item.1) { play(item.0) }
+                        .buttonStyle(.bordered)
+                        .tint(action == item.0 ? .accentColor : .secondary)
+                        .controlSize(.small)
+                }
+            }
+            Text("悬浮层联动：拖动=平滑摇摆、点按=跳起爱心、吸边每 8 秒探头、有更新举牌（点按跳更新页）、下载中忙碌、完成举对勾、3 分钟无操作睡觉。")
+                .font(.caption2).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(.vertical, 4)
+        .onAppear { play(action) }
+        .onChange(of: pet.selectedID) { _ in play(action) }
+        .task(id: action + pet.selectedID + String(frames.count)) {
+            guard frames.count > 1 else { return }
+            while !Task.isCancelled {
+                try? await Task.sleep(
+                    nanoseconds: UInt64(1_000_000_000 / max(1, fps)))
+                if !frames.isEmpty { index = (index + 1) % frames.count }
+            }
+        }
+    }
+    private func play(_ name: String) {
+        action = name
+        let loaded = pet.previewFrames(action: name)
+        frames = loaded.frames
+        fps = loaded.fps
+        index = 0
     }
 }

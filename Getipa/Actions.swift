@@ -292,20 +292,6 @@ struct TogglePetIntent: AppIntent {
     }
 }
 
-struct GetipaShortcuts: AppShortcutsProvider {
-    static var appShortcuts: [AppShortcut] {
-        AppShortcut(intent: CheckAllUpdatesIntent(),
-                    phrases: ["查 \(.applicationName) 更新"],
-                    shortTitle: "查全部更新", systemImageName: "bell.badge")
-        AppShortcut(intent: RefreshUpdatesIntent(),
-                    phrases: ["检查 \(.applicationName) 全部更新"],
-                    shortTitle: "检查全部更新", systemImageName: "arrow.clockwise")
-        AppShortcut(intent: OpenPageIntent(),
-                    phrases: ["打开 \(.applicationName)"],
-                    shortTitle: "打开页面", systemImageName: "bag")
-    }
-}
-
 // MARK: - 说明页（设置 → 快捷指令与链接）
 
 struct ActionsGuideView: View {

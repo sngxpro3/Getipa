@@ -333,6 +333,15 @@ final class PetManager: ObservableObject {
         return installed != entry.version
     }
 
+    /// 外部提醒气泡（快捷指令中心新卡片等），显示数秒自动消失。
+    func showBubble(_ text: String) {
+        guard isEnabled, isSelectedInstalled else { return }
+        bubbleText = text
+        DispatchQueue.main.asyncAfter(deadline: .now() + 6) { [weak self] in
+            if self?.bubbleText == text { self?.bubbleText = nil }
+        }
+    }
+
     private func showBubbleIfNeeded() {
         guard !bubbleShown, isEnabled, isSelectedInstalled else { return }
         bubbleShown = true

@@ -35,6 +35,9 @@ struct GetipaApp: App {
             if phase == .background {
                 BackgroundRefresh.schedule()
             }
+            if phase == .active {
+                Task { await ShortcutCenterStore.shared.check() }
+            }
         }
     }
 }

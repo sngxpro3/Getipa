@@ -6,6 +6,7 @@ import UniformTypeIdentifiers
 struct SettingsView: View {
     @ObservedObject private var settings = AppSettings.shared
     @ObservedObject private var library = LibraryStore.shared
+    @ObservedObject private var shortcutCenter = ShortcutCenterStore.shared
     @State private var tokenInput = ""
     @State private var showClearConfirm = false
     @State private var clearConfirmInput = ""
@@ -32,7 +33,7 @@ struct SettingsView: View {
     @Environment(\.scenePhase) private var scenePhase
 
     static var versionText: String {
-        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.4.3"
+        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.4.4"
         let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "19"
         return "v\(version) (\(build))"
     }
@@ -398,6 +399,20 @@ struct SettingsView: View {
                 }
 
                 Section("快捷指令与链接") {
+                    NavigationLink {
+                        ShortcutCenterView()
+                    } label: {
+                        HStack {
+                            Label("快捷指令中心", systemImage: "square.grid.2x2.fill")
+                            Spacer()
+                            if shortcutCenter.newCount > 0 {
+                                Text("\(shortcutCenter.newCount)")
+                                    .font(.caption2.bold()).foregroundStyle(.white)
+                                    .padding(.horizontal, 6).padding(.vertical, 2)
+                                    .background(Color.red, in: Capsule())
+                            }
+                        }
+                    }
                     NavigationLink {
                         ActionsGuideView()
                     } label: {

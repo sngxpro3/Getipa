@@ -134,19 +134,22 @@ final class ActionRouter: ObservableObject {
 
 @MainActor
 struct CheckAllUpdatesIntent: AppIntent {
-    static var title: LocalizedStringResource = "查全部更新"
-    static var description = IntentDescription("返回 Getipa 待更新项目数量与名单。")
-    func perform() async throws -> some IntentResult & ProvidesDialog {
+    static var title: LocalizedStringResource = "读取待更新名单"
+    static var description = IntentDescription("只读本地已知结果，返回待更新数量、名单与仓库地址列表（可遍历逐个自动下载），不联网。")
+    func perform() async throws -> some IntentResult & ProvidesDialog & ReturnsValue<[String]> {
         let updates = LibraryStore.shared.updatesAvailable
-        if updates.isEmpty { return .result(dialog: "当前没有待更新项目。") }
+        // 返回值：待更新项目的仓库地址列表（owner/repo），
+        // 快捷指令可「重复」遍历逐个调用「下载项目最新 IPA」自动下载。
+        let repos = updates.map(\.repoFullName).filter { RepoRefParser.parse($0) != nil }
+        if updates.isEmpty { return .result(value: repos, dialog: "当前没有待更新项目。") }
         let names = updates.map { "\($0.repoFullName) \($0.latestTag ?? "")" }.joined(separator: "、")
-        return .result(dialog: "有 \(updates.count) 个项目待更新：\(names)")
+        return .result(value: repos, dialog: "有 \(updates.count) 个项目待更新：\(names)")
     }
 }
 
 @MainActor
 struct RefreshUpdatesIntent: AppIntent {
-    static var title: LocalizedStringResource = "检查全部更新"
+    static var title: LocalizedStringResource = "检查监控中所有项目更新情况"
     static var description = IntentDescription("立即检查全部监控项目是否有新版。")
     func perform() async throws -> some IntentResult & ProvidesDialog {
         let count = await LibraryStore.shared.checkForUpdates()
@@ -156,7 +159,7 @@ struct RefreshUpdatesIntent: AppIntent {
 
 @MainActor
 struct CheckProjectUpdateIntent: AppIntent {
-    static var title: LocalizedStringResource = "查特定项目更新"
+    static var title: LocalizedStringResource = "查单个项目新版"
     static var description = IntentDescription("传入 GitHub 仓库地址，返回有无新版、最新版本与发布日期。")
     @Parameter(title: "仓库地址") var repoURL: String
     static var parameterSummary: some ParameterSummary { Summary("查 \(\.$repoURL) 有没有更新") }
@@ -184,7 +187,7 @@ struct CheckProjectUpdateIntent: AppIntent {
 
 @MainActor
 struct OpenPageIntent: AppIntent {
-    static var title: LocalizedStringResource = "打开 Getipa 页面"
+    static var title: LocalizedStringResource = "打开 Getipa 指定页面"
     static var description = IntentDescription("打开推荐、热门、软件源、更新等页面。")
     static var openAppWhenRun = true
     @Parameter(title: "页面") var page: String
@@ -199,7 +202,7 @@ struct OpenPageIntent: AppIntent {
 
 @MainActor
 struct SearchProjectIntent: AppIntent {
-    static var title: LocalizedStringResource = "搜索项目"
+    static var title: LocalizedStringResource = "搜索 GitHub 项目"
     static var description = IntentDescription("在 Getipa 中搜索 GitHub 项目。")
     static var openAppWhenRun = true
     @Parameter(title: "关键词") var query: String
@@ -212,7 +215,7 @@ struct SearchProjectIntent: AppIntent {
 
 @MainActor
 struct OpenProjectIntent: AppIntent {
-    static var title: LocalizedStringResource = "打开项目详情"
+    static var title: LocalizedStringResource = "打开项目详情页"
     static var description = IntentDescription("传入 GitHub 仓库地址，打开项目详情。")
     static var openAppWhenRun = true
     @Parameter(title: "仓库地址") var repoURL: String
@@ -241,7 +244,7 @@ struct AddSourceIntent: AppIntent {
 
 @MainActor
 struct DownloadLatestIntent: AppIntent {
-    static var title: LocalizedStringResource = "下载项目最新版"
+    static var title: LocalizedStringResource = "下载项目最新 IPA"
     static var description = IntentDescription("传入 GitHub 仓库地址，后台下载最新版 IPA 到本地。")
     @Parameter(title: "仓库地址") var repoURL: String
     static var parameterSummary: some ParameterSummary { Summary("下载 \(\.$repoURL) 的最新版 IPA") }
@@ -305,14 +308,15 @@ struct ActionsGuideView: View {
     }
 
     private let shortcutEntries: [Entry] = [
-        Entry(title: "查全部更新", detail: "返回待更新数量与名单，可接自动化定时播报。", example: nil),
-        Entry(title: "检查全部更新", detail: "立即检查全部监控项目。", example: nil),
-        Entry(title: "查特定项目更新", detail: "传 GitHub 仓库地址，返回有无新版、最新版本与日期。", example: "sngxpro3/Getipa"),
-        Entry(title: "打开 Getipa 页面", detail: "页面参数：recommended 推荐 / hot 热门 / sources 软件源 / updates 更新 / search 搜索 / downloads 已下载 / settings 设置。", example: "recommended"),
-        Entry(title: "搜索项目", detail: "传关键词打开外部搜索结果。", example: "文件管理"),
-        Entry(title: "打开项目详情", detail: "传 GitHub 仓库地址直达详情。", example: "https://github.com/sngxpro3/Getipa"),
+        Entry(title: "读取待更新名单", detail: "只读本地已知结果，返回待更新数量、名单与仓库地址列表；接「重复」遍历可逐个自动下载。", example: nil),
+        Entry(title: "检查监控中所有项目更新情况", detail: "立即联网检查全部监控项目是否有新版。", example: nil),
+        Entry(title: "查单个项目新版", detail: "传 GitHub 仓库地址，返回有无新版、最新版本与日期。", example: "sngxpro3/Getipa"),
+        Entry(title: "打开 Getipa 指定页面", detail: "页面参数：recommended 推荐 / hot 热门 / sources 软件源 / updates 更新 / search 搜索 / downloads 已下载 / settings 设置。", example: "recommended"),
+        Entry(title: "搜索 GitHub 项目", detail: "传关键词打开外部搜索结果。", example: "文件管理"),
+        Entry(title: "打开项目详情页", detail: "传 GitHub 仓库地址直达详情。", example: "https://github.com/sngxpro3/Getipa"),
         Entry(title: "添加软件源", detail: "传源地址，打开 Getipa 经确认后添加。", example: "https://kb01111.github.io/Sideload-Sources/source.json"),
-        Entry(title: "下载项目最新版", detail: "传仓库地址，后台下载最新版 IPA。", example: "sngxpro3/Getipa"),
+        Entry(title: "下载项目最新 IPA", detail: "传仓库地址，后台下载最新版 IPA。", example: "sngxpro3/Getipa"),
+        Entry(title: "下载项目历史版本 IPA", detail: "传仓库地址，先返回全部历史版本清单，选定版本后下载对应 IPA。", example: "sngxpro3/Getipa"),
         Entry(title: "收藏或取消收藏项目", detail: "传仓库地址切换收藏。", example: "sngxpro3/Getipa"),
         Entry(title: "桌宠开关", detail: "开启或关闭桌宠。", example: nil),
     ]
@@ -321,7 +325,7 @@ struct ActionsGuideView: View {
         Entry(title: "打开页面", detail: "tab 可选 store / recommended / hot / sources / search / downloads / updates / settings。", example: "getipa://open?tab=recommended"),
         Entry(title: "直达更新页", detail: "打开更新监控页。", example: "getipa://updates"),
         Entry(title: "搜索", detail: "q 为关键词。", example: "getipa://search?q=Getipa"),
-        Entry(title: "打开项目详情", detail: "url 为 GitHub 仓库地址（需 URL 编码）。", example: "getipa://repo?url=https%3A%2F%2Fgithub.com%2Fsngxpro3%2FGetipa"),
+        Entry(title: "打开项目详情页", detail: "url 为 GitHub 仓库地址（需 URL 编码）。", example: "getipa://repo?url=https%3A%2F%2Fgithub.com%2Fsngxpro3%2FGetipa"),
         Entry(title: "添加软件源", detail: "url 为源地址，弹出信任确认后才添加。", example: "getipa://addsource?url=https%3A%2F%2Fkb01111.github.io%2FSideload-Sources%2Fsource.json"),
         Entry(title: "下载 IPA", detail: "url 为 IPA 直链、name 为文件名，弹出确认后才下载。", example: "getipa://download?url=https%3A%2F%2Fgithub.com%2Fsngxpro3%2FGetipa%2Freleases%2Flatest%2Fdownload%2FGetipa-unsigned.ipa&name=Getipa-unsigned.ipa"),
     ]
@@ -369,5 +373,215 @@ struct ActionsGuideView: View {
             }
         }
         .padding(.vertical, 2)
+    }
+}
+
+// MARK: - 历史版本下载动作（v1.4.4）
+
+@MainActor
+struct DownloadHistoryIntent: AppIntent {
+    static var title: LocalizedStringResource = "下载项目历史版本 IPA"
+    static var description = IntentDescription("传入 GitHub 仓库地址，返回全部历史版本清单，选定版本后下载对应 IPA。")
+    @Parameter(title: "仓库地址") var repoURL: String
+    @Parameter(title: "版本") var version: String?
+    static var parameterSummary: some ParameterSummary {
+        Summary("下载 \(\.$repoURL) 的历史版本 \(\.$version)")
+    }
+    func perform() async throws -> some IntentResult & ProvidesDialog {
+        guard let ref = RepoRefParser.parse(repoURL) else {
+            return .result(dialog: "仓库地址无法识别。")
+        }
+        let result = try await GitHubAPI.shared.releaseListForCheck(
+            owner: ref.owner, repo: ref.repo, channel: .beta,
+            forceRefresh: false, allowAtomFallback: false)
+        let withIPA = result.releases.filter { !$0.ipaAssets.isEmpty }
+        guard !withIPA.isEmpty else {
+            return .result(dialog: "\(ref.fullName) 没有带 IPA 的历史版本。")
+        }
+        let wanted = version?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if wanted.isEmpty {
+            // 先返回清单并请用户选定版本，选完自动继续下载。
+            let list = withIPA.map(\.tagName).joined(separator: "、")
+            throw $version.requestValue(
+                IntentDialog("可选版本：\(list)。请输入要下载的版本号。"))
+        }
+        guard let release = withIPA.first(where: { $0.tagName == wanted }),
+              let asset = release.ipaAssets.first else {
+            let list = withIPA.map(\.tagName).joined(separator: "、")
+            return .result(dialog: "没有版本 \(wanted)。可选版本：\(list)")
+        }
+        let repository = try await GitHubAPI.shared.repository(owner: ref.owner, repo: ref.repo)
+        let item = StoreItem(repo: repository, release: release)
+        DownloadManager.shared.startDownload(item: item, asset: asset)
+        return .result(dialog: "已开始下载 \(ref.fullName) \(release.tagName) 的 \(asset.name)。")
+    }
+}
+
+// MARK: - AppShortcuts 预置与 Siri 语音（v1.4.4，iOS 16+）
+
+struct GetipaShortcuts: AppShortcutsProvider {
+    static var appShortcuts: [AppShortcut] {
+        AppShortcut(
+            intent: RefreshUpdatesIntent(),
+            phrases: [
+                "用 \(.applicationName) 检查更新",
+                "\(.applicationName) 有更新吗",
+                "检查 \(.applicationName) 监控项目更新",
+            ],
+            shortTitle: "检查更新",
+            systemImageName: "arrow.triangle.2.circlepath")
+        AppShortcut(
+            intent: CheckAllUpdatesIntent(),
+            phrases: [
+                "\(.applicationName) 待更新名单",
+                "用 \(.applicationName) 读待更新名单",
+            ],
+            shortTitle: "待更新名单",
+            systemImageName: "list.bullet")
+    }
+}
+
+// MARK: - 快捷指令中心（v1.4.4）
+
+/// 远程清单 shortcuts.json（仓库根，独立文件不与推荐/推送源/桌宠清单冲突）。
+/// 卡片点按跳 iCloud 分享链接一键添加（官方导入通道，不受未签名文件限制）。
+struct ShortcutCard: Codable, Identifiable, Hashable {
+    let id: String
+    let name: String
+    let detail: String?
+    let category: String?
+    let icon: String?
+    let url: String
+    let order: Int?
+
+    enum CodingKeys: String, CodingKey { case id, name, detail, category, icon, url, order }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        name = try c.decode(String.self, forKey: .name)
+        url = try c.decode(String.self, forKey: .url)
+        id = try c.decodeIfPresent(String.self, forKey: .id) ?? url
+        detail = try c.decodeIfPresent(String.self, forKey: .detail)
+        category = try c.decodeIfPresent(String.self, forKey: .category)
+        icon = try c.decodeIfPresent(String.self, forKey: .icon)
+        order = try c.decodeIfPresent(Int.self, forKey: .order)
+    }
+}
+
+private struct ShortcutsFile: Codable {
+    let version: Int?
+    let shortcuts: [ShortcutCard]
+    enum CodingKeys: String, CodingKey { case version, shortcuts }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        version = try c.decodeIfPresent(Int.self, forKey: .version)
+        shortcuts = try c.decodeIfPresent([ShortcutCard].self, forKey: .shortcuts) ?? []
+    }
+}
+
+@MainActor
+final class ShortcutCenterStore: ObservableObject {
+    static let shared = ShortcutCenterStore()
+    @Published private(set) var cards: [ShortcutCard] = []
+    @Published private(set) var newCount = 0
+    @Published private(set) var loadError: String?
+    private var lastCheck: Date?
+    private init() {}
+
+    private var seenIDs: Set<String> {
+        get { Set(UserDefaults.standard.stringArray(forKey: "shortcutCenterSeenIDs") ?? []) }
+        set { UserDefaults.standard.set(Array(newValue), forKey: "shortcutCenterSeenIDs") }
+    }
+
+    /// 启动/回前台调用：防缓存拉清单，有新卡片桌宠气泡提醒 + 设置红点。
+    func check(force: Bool = false) async {
+        if !force, let lastCheck, Date().timeIntervalSince(lastCheck) < 600 { return }
+        lastCheck = Date()
+        do {
+            let data = try await DisplayMirror.data(
+                from: "https://raw.githubusercontent.com/sngxpro3/Getipa/main/shortcuts.json",
+                cacheBust: true)
+            let file = try JSONDecoder().decode(ShortcutsFile.self, from: data)
+            cards = file.shortcuts.sorted { ($0.order ?? 999) < ($1.order ?? 999) }
+            loadError = nil
+            let fresh = cards.filter { !seenIDs.contains($0.id) }
+            newCount = fresh.count
+            if let first = fresh.first {
+                PetManager.shared.showBubble(
+                    fresh.count > 1
+                        ? "快捷指令中心有 \(fresh.count) 条新指令，去设置里看看～"
+                        : "快捷指令中心新增「\(first.name)」，去设置里一键添加～")
+            }
+        } catch {
+            loadError = "清单拉取失败，下拉重试。"
+        }
+    }
+
+    func markSeen() {
+        seenIDs = Set(cards.map(\.id))
+        newCount = 0
+    }
+}
+
+struct ShortcutCenterView: View {
+    @ObservedObject private var store = ShortcutCenterStore.shared
+
+    var body: some View {
+        List {
+            Section {
+                Text("点卡片跳 iCloud 分享链接，在快捷指令中一键添加。新增指令会在这里自动出现。")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            if store.cards.isEmpty {
+                Section {
+                    Text(store.loadError ?? "暂无指令卡片，敬请期待。")
+                        .foregroundStyle(.secondary)
+                }
+            } else {
+                Section("全部指令") {
+                    ForEach(store.cards) { card in
+                        Button {
+                            if let url = URL(string: card.url) {
+                                UIApplication.shared.open(url)
+                            }
+                        } label: {
+                            HStack(spacing: 12) {
+                                Image(systemName: card.icon ?? "bolt.fill")
+                                    .font(.title3)
+                                    .frame(width: 36, height: 36)
+                                    .background(Color.accentColor.opacity(0.15),
+                                                in: RoundedRectangle(cornerRadius: 9))
+                                VStack(alignment: .leading, spacing: 3) {
+                                    HStack(spacing: 6) {
+                                        Text(card.name).font(.subheadline.weight(.semibold))
+                                        if let category = card.category, !category.isEmpty {
+                                            Text(category).font(.caption2)
+                                                .padding(.horizontal, 6).padding(.vertical, 2)
+                                                .background(Color.secondary.opacity(0.15),
+                                                            in: Capsule())
+                                        }
+                                    }
+                                    if let detail = card.detail, !detail.isEmpty {
+                                        Text(detail).font(.caption)
+                                            .foregroundStyle(.secondary)
+                                            .fixedSize(horizontal: false, vertical: true)
+                                    }
+                                }
+                                Spacer()
+                                Image(systemName: "plus.circle.fill")
+                                    .foregroundStyle(.blue)
+                            }
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+        }
+        .navigationTitle("快捷指令中心")
+        .navigationBarTitleDisplayMode(.inline)
+        .refreshable { await store.check(force: true) }
+        .task {
+            await store.check(force: true)
+            store.markSeen()
+        }
     }
 }

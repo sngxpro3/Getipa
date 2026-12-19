@@ -1,1 +1,14 @@
-{"version":1,"shortcuts":[]}
+{
+  "version": 1,
+  "shortcuts": [
+    {
+      "id": "getipa-update-check",
+      "name": "Getipa 更新检查",
+      "detail": "一键检查全部监控项目更新情况，有更新由 Getipa 自发通知点名提醒（带图标，不需点击确认）。用法：点卡片添加后，建议配合自动化定时运行——自动化→特定时间→每个整点建一条、关闭「运行前询问」，即可每小时自动检查；改间隔增删整点即可。",
+      "category": "更新监控",
+      "icon": "bell.badge",
+      "url": "https://www.icloud.com/shortcuts/30d1c826681c43ce8998a0e9a0b35a81",
+      "order": 1
+    }
+  ]
+}

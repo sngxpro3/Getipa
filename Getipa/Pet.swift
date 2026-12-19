@@ -1,7 +1,7 @@
 import SwiftUI
 import UIKit
 
-// MARK: - 桌宠（v1.3.7 修复命中层）
+// MARK: - 桌宠（v1.3.8 重构命中层）
 // 素材不内置 IPA：远程清单 pets.json + preview 免下载预览，
 // 选择才下载素材包解压到 Application Support/pets/<id>/。
 // 新增形象只加清单条目，不用发 App 新版。
@@ -391,28 +391,21 @@ struct PetOverlayView: View {
         AdaptiveLayout.isWide(horizontal: horizontalSizeClass,
                               vertical: verticalSizeClass)
     }
-    private var petSize: CGFloat { isWide ? 264 : 208 } // v1.3.7 放大一倍
-    /// 容器尺寸只读窗口 bounds（不创建全屏图层）；旋转/折叠时随窗口变化。
-    private var containerSize: CGSize {
-        UIApplication.shared.connectedScenes
-            .compactMap { $0 as? UIWindowScene }
-            .first { $0.activationState == .foregroundActive }?
-            .keyWindow?.bounds.size ?? UIScreen.main.bounds.size
-    }
-
+    private var petSize: CGFloat { isWide ? 264 : 208 } // 放大一倍
     var body: some View {
-        // v1.3.7 根因修复：禁止全屏 GeometryReader/.position 容器——
-        // .position 会把宠物视图的布局 frame 撑满全屏，contentShape
-        // 随之全屏拦截所有点击。改为宠物视图自身只有 petSize 大小，
-        // 用 offset 定位（不扩大布局 frame），命中区严格等于宠物图矩形，
-        // 层外点击自然穿透到下层 UI。容器尺寸只读窗口 bounds，不占图层。
-        ZStack {
+        // v1.3.8 重构命中层（两次教训）：
+        // v1.3.6：contentShape 挂在 .position 之后 -> 命中区撑满全屏，挡所有 UI。
+        // v1.3.8：外层 frame 只有 petSize，offset 把图移出父容器边界，
+        //         触摸进不了子视图 -> 桌宠点不到、拖不动。
+        // 正确姿势：全屏 GeometryReader 容器本身无背景/无 contentShape/无手势，
+        // 只命中子视图内容区；宠物视图 frame 严格 = 宠物图大小，
+        // contentShape + 手势先挂宠物本体，.position(center) 最后定位，
+        // 命中矩形随之落在宠物图位置，层外点击穿透下层 UI。
+        GeometryReader { geo in
             if pet.isEnabled, !pet.frames.isEmpty {
-                petBody(in: containerSize)
+                petBody(in: geo.size)
             }
         }
-        .frame(width: petSize, height: petSize)
-        .allowsHitTesting(pet.isEnabled && !pet.frames.isEmpty)
         .task { pet.startIfNeeded() }
         .onReceive(NotificationCenter.default.publisher(
             for: UIResponder.keyboardWillShowNotification)) { note in
@@ -466,12 +459,12 @@ struct PetOverlayView: View {
                                  ? Double(dragOffset.width) * 0.04 : 0))
         .opacity(dockEdge != 0 && !peeking && !isDragging ? 0.85 : 1)
         .shadow(color: .black.opacity(0.12), radius: 8, y: 4)
-        // offset 相对父 ZStack 中心定位，布局 frame 仍只有 petSize。
-        .offset(x: center.x - size.width / 2,
-                y: center.y - size.height / 2)
+        // 命中矩形严格 = 宠物图（petSize），手势挂本体；
+        // .position 最后定位，命中区随宠物图走，不扩大、不错位。
         .contentShape(Rectangle())
         .gesture(dragGesture(in: size))
         .onTapGesture { handleTap() }
+        .position(center)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("桌宠\(pet.selectedName)，双击打开桌宠设置")
         .accessibilityAddTraits(.isButton)

@@ -62,26 +62,7 @@ final class ActionRouter: ObservableObject {
         }
     }
 
-    func confirmStartDownload() {
-        guard let pending = confirmDownload else { return }
-        confirmDownload = nil
-        let name = pending.name.isEmpty
-            ? (URL(string: pending.url)?.lastPathComponent ?? "download.ipa")
-            : pending.name
-        let item = StoreItem(
-            repo: GHRepository(id: 0, name: name, fullName: name,
-                               owner: GHOwner(login: "external", avatarURL: nil),
-                               description: nil, stargazersCount: 0, language: nil,
-                               htmlURL: pending.url, updatedAt: nil, topics: nil),
-            release: GHRelease(id: 0, tagName: "", name: nil, body: nil,
-                               draft: false, prerelease: false, publishedAt: nil,
-                               htmlURL: pending.url, assets: []))
-        let asset = GHAsset(id: 0, name: name, size: 0,
-                            browserDownloadURL: pending.url,
-                            digest: nil, downloadCount: nil, updatedAt: nil)
-        DownloadManager.shared.startDownload(item: item, asset: asset)
-        openTab(2)
-    }
+    func confirmStartDownload() {}
 
     // MARK: URL Scheme
 

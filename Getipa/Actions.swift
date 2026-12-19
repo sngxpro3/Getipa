@@ -33,10 +33,53 @@ final class ActionRouter: ObservableObject {
         openTab(1)
     }
 
-    func openRepo(owner: String, repo: String) async {}
-    func confirmAddSource() async {}
+    func openRepo(owner: String, repo: String) async {
+        do {
+            let repository = try await GitHubAPI.shared.repository(owner: owner, repo: repo)
+            if let item = try await GitHubAPI.shared.verifiedStoreItem(
+                repo: repository, includePrerelease: AppSettings.shared.includePrerelease) {
+                repoDetailItem = item
+            } else {
+                message = "\(repository.fullName) 的最新 Release 没有 IPA 资产。"
+            }
+        } catch {
+            message = "打开项目失败：\(error.localizedDescription)"
+        }
+    }
 
-    func confirmStartDownload() {}
+    func confirmAddSource() async {
+        guard let url = confirmAddSourceURL else { return }
+        confirmAddSourceURL = nil
+        do {
+            let preview = try await SourceService.preview(urlString: url)
+            SourceStore.shared.add(preview.source)
+            openStore(track: .sources)
+            message = "已添加软件源「\(preview.source.name)」。"
+        } catch {
+            message = "添加软件源失败：\(error.localizedDescription)"
+        }
+    }
+
+    func confirmStartDownload() {
+        guard let pending = confirmDownload else { return }
+        confirmDownload = nil
+        let name = pending.name.isEmpty
+            ? (URL(string: pending.url)?.lastPathComponent ?? "download.ipa")
+            : pending.name
+        let item = StoreItem(
+            repo: GHRepository(id: 0, name: name, fullName: name,
+                               owner: GHOwner(login: "external", avatarURL: nil),
+                               description: nil, stargazersCount: 0, language: nil,
+                               htmlURL: pending.url, updatedAt: nil, topics: nil),
+            release: GHRelease(id: 0, tagName: "", name: nil, body: nil,
+                               draft: false, prerelease: false, publishedAt: nil,
+                               htmlURL: pending.url, assets: []))
+        let asset = GHAsset(id: 0, name: name, size: 0,
+                            browserDownloadURL: pending.url,
+                            digest: nil, downloadCount: nil, updatedAt: nil)
+        DownloadManager.shared.startDownload(item: item, asset: asset)
+        openTab(2)
+    }
 
     // MARK: URL Scheme
 
@@ -83,22 +126,6 @@ final class ActionRouter: ObservableObject {
         default:
             openTab(0)
         }
-    }
-}
-
-/// GitHub 仓库地址解析：完整 URL 或 owner/repo。
-enum RepoRefParser {
-    static func parse(_ text: String) -> (owner: String, repo: String)? {
-        var value = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        for prefix in ["https://github.com/", "http://github.com/", "github.com/"] {
-            if value.lowercased().hasPrefix(prefix) {
-                value = String(value.dropFirst(prefix.count))
-                break
-            }
-        }
-        let parts = value.split(separator: "/").map(String.init)
-        guard parts.count >= 2, !parts[0].isEmpty, !parts[1].isEmpty else { return nil }
-        return (parts[0], parts[1].replacingOccurrences(of: ".git", with: ""))
     }
 }
 

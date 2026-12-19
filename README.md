@@ -213,6 +213,8 @@
 | 🟠 **Getipa 更新自动下载** | 有新版自动下载最新 IPA |
 | 🟣 **Siri 语音查询更新状态** | 语音问待更新数量与名单 |
 
+<p align="center"><img src="docs/shortcut-center.png" width="300" alt="快捷指令中心示例"></p>
+
 - 🎨 彩色卡片展示
 - 👆 点卡片跳 iCloud 分享链接
 - ✅ 在快捷指令中一键添加

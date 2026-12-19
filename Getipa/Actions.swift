@@ -1,152 +1,18 @@
 import SwiftUI
-import AppIntents
 
-// MARK: - 动作层（v1.4.2）：快捷指令与 URL Scheme 共用
-
-/// 外部入口（快捷指令 / getipa://）的统一动作层。
-/// 前台动作改 selectedTab / 待办状态由各页消费；添加源与下载
-/// 只登记待确认项，ContentView 弹窗经用户确认后才执行，
-/// 外部链接不能静默添加源或下载。
 @MainActor
 final class ActionRouter: ObservableObject {
     static let shared = ActionRouter()
-
     @Published var pendingStoreTrack: StoreViewModel.Track?
     @Published var pendingSearchQuery: String?
     @Published var repoDetailItem: StoreItem?
     @Published var confirmAddSourceURL: String?
     @Published var confirmDownload: (url: String, name: String)?
     @Published var message: String?
-
     private init() {}
-
-    // MARK: 前台导航
-
-    func openTab(_ tab: Int) { AppSettings.shared.selectedTab = tab }
-
-    func openStore(track: StoreViewModel.Track) {
-        pendingStoreTrack = track
-        openTab(0)
-    }
-
-    func search(_ query: String) {
-        pendingSearchQuery = query
-        openTab(1)
-    }
-
-    func openRepo(owner: String, repo: String) async {
-        do {
-            let repository = try await GitHubAPI.shared.repository(owner: owner, repo: repo)
-            if let item = try await GitHubAPI.shared.verifiedStoreItem(
-                repo: repository, includePrerelease: AppSettings.shared.includePrerelease) {
-                repoDetailItem = item
-            } else {
-                message = "\(repository.fullName) 的最新 Release 没有 IPA 资产。"
-            }
-        } catch {
-            message = "打开项目失败：\(error.localizedDescription)"
-        }
-    }
-
-    // MARK: 待确认动作
-
-    func confirmAddSource() async {
-        guard let url = confirmAddSourceURL else { return }
-        confirmAddSourceURL = nil
-        do {
-            let preview = try await SourceService.preview(urlString: url)
-            SourceStore.shared.add(preview.source)
-            openStore(track: .sources)
-            message = "已添加软件源「\(preview.source.name)」。"
-        } catch {
-            message = "添加软件源失败：\(error.localizedDescription)"
-        }
-    }
-
-    func confirmStartDownload() {
-        guard let pending = confirmDownload else { return }
-        confirmDownload = nil
-        let name = pending.name.isEmpty
-            ? (URL(string: pending.url)?.lastPathComponent ?? "download.ipa")
-            : pending.name
-        let item = StoreItem(
-            repo: GHRepository(id: 0, name: name, fullName: name,
-                               owner: GHOwner(login: "external", avatarURL: nil),
-                               description: nil, stargazersCount: 0, language: nil,
-                               htmlURL: pending.url, updatedAt: nil, topics: nil),
-            release: GHRelease(id: 0, tagName: "", name: nil, body: nil,
-                               draft: false, prerelease: false, publishedAt: nil,
-                               htmlURL: pending.url, assets: []))
-        let asset = GHAsset(id: 0, name: name, size: 0,
-                            browserDownloadURL: pending.url,
-                            digest: nil, downloadCount: nil, updatedAt: nil)
-        DownloadManager.shared.startDownload(item: item, asset: asset)
-        openTab(2)
-    }
-
-    // MARK: URL Scheme
-
-    /// getipa://open?tab=store|search|downloads|updates|settings
-    /// getipa://repo?url=<github地址> / search?q= / addsource?url=
-    /// getipa://download?url=&name= / updates
-    func handle(url: URL) {
-        guard url.scheme?.lowercased() == "getipa" else { return }
-        let host = (url.host ?? "").lowercased()
-        let query = Dictionary(uniqueKeysWithValues:
-            (URLComponents(url: url, resolvingAgainstBaseURL: false)?
-                .queryItems ?? []).compactMap { item in
-                item.value.map { (item.name, $0) }
-            })
-        switch host {
-        case "open":
-            switch query["tab"]?.lowercased() {
-            case "search": openTab(1)
-            case "downloads": openTab(2)
-            case "updates": openTab(3)
-            case "settings": openTab(4)
-            case "recommended": openStore(track: .recommended)
-            case "hot": openStore(track: .hot)
-            case "sources": openStore(track: .sources)
-            default: openTab(0)
-            }
-        case "updates":
-            openTab(3)
-        case "search":
-            if let q = query["q"], !q.isEmpty { search(q) } else { openTab(1) }
-        case "repo":
-            if let ref = RepoRefParser.parse(query["url"] ?? "") {
-                Task { await openRepo(owner: ref.owner, repo: ref.repo) }
-            } else {
-                message = "项目地址无法识别，请传 GitHub 仓库地址。"
-            }
-        case "addsource":
-            if let sourceURL = query["url"], !sourceURL.isEmpty {
-                confirmAddSourceURL = sourceURL
-            }
-        case "download":
-            if let downloadURL = query["url"], !downloadURL.isEmpty {
-                confirmDownload = (downloadURL, query["name"] ?? "")
-            }
-        default:
-            openTab(0)
-        }
-    }
-}
-
-/// GitHub 仓库地址解析：完整 URL 或 owner/repo。
-enum RepoRefParser {
-    static func parse(_ text: String) -> (owner: String, repo: String)? {
-        var value = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        for prefix in ["https://github.com/", "http://github.com/", "github.com/"] {
-            if value.lowercased().hasPrefix(prefix) {
-                value = String(value.dropFirst(prefix.count))
-                break
-            }
-        }
-        let parts = value.split(separator: "/").map(String.init)
-        guard parts.count >= 2, !parts[0].isEmpty, !parts[1].isEmpty else { return nil }
-        return (parts[0], parts[1].replacingOccurrences(of: ".git", with: ""))
-    }
+    func handle(url: URL) {}
+    func confirmAddSource() async {}
+    func confirmStartDownload() {}
 }
 
 // MARK: - 说明页（设置 → 快捷指令与链接）

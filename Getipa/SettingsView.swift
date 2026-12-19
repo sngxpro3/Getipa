@@ -337,7 +337,7 @@ struct SettingsView: View {
                     } label: {
                         Label("桌宠形象与开关", systemImage: "pawprint.fill")
                     }
-                    Text("默认开启 Bella 陪伴；可更换形象（预览免下载，点选才下载素材包）或关闭，关闭后不会自动开启。")
+                    Text("默认开启鲸鱼娘陪伴；可更换形象（预览免下载，点选才下载素材包）或关闭，关闭后不会自动开启。")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)

@@ -151,7 +151,7 @@ struct CheckAllUpdatesIntent: AppIntent {
         // 快捷指令可「重复」遍历逐个调用「下载项目最新 IPA」自动下载。
         let repos = updates.map(\.repoFullName).filter { RepoRefParser.parse($0) != nil }
         if updates.isEmpty {
-            return DialogValueResult(value: repos, dialog: silent ? nil : "当前没有待更新项目。")
+            return DialogValueResult(value: repos, dialog: silent ? nil : IntentDialog("当前没有待更新项目。"))
         }
         let names = updates.map { "\($0.repoFullName) \($0.latestTag ?? "")" }.joined(separator: "、")
         return DialogValueResult(value: repos, dialog: silent ? nil : IntentDialog(stringLiteral: "有 \(updates.count) 个项目待更新：\(names)"))

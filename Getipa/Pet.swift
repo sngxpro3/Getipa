@@ -1,5 +1,6 @@
 import SwiftUI
 import UIKit
+import ImageIO
 
 // MARK: - 桌宠（v1.3.10 窗口层穿透修复）
 // 素材不内置 IPA：远程清单 pets.json + preview 免下载预览，
@@ -16,6 +17,7 @@ struct PetManifestEntry: Codable, Identifiable, Hashable {
     var preview: String
     var download: String
     var credit: String?
+    var type: String?
 
     var previewURL: String { PetManager.baseURL + preview }
     var downloadURL: String { PetManager.baseURL + download }
@@ -34,8 +36,15 @@ private struct PetPackMeta: Decodable {
     var id: String
     var name: String?
     var version: String?
-    var actions: [String: Action]
+    var actions: [String: Action]?
     var tempo: Double?
+    // Codex Pets 图集包（type:"atlas"）：192×208 单元格，8 列，
+    // v1 9 行 / v2 11 行（多 16 方向看向行）。
+    var type: String?
+    var spriteVersion: Int?
+    var spritesheet: String?
+    var cellWidth: Int?
+    var cellHeight: Int?
 }
 
 @MainActor
@@ -43,12 +52,11 @@ final class PetManager: ObservableObject {
     static let shared = PetManager()
     nonisolated static let baseURL =
         "https://raw.githubusercontent.com/sngxpro3/Getipa/main/pets/"
-    nonisolated static let defaultPetID = "pink-dragon"
+    nonisolated static let defaultPetID = "atlas-bella"
 
-    /// 人设 tempo（归档定版，pet.json 未带时按 id 兜底）。
+    /// 人设 tempo（pet.json 未带时按 id 兜底）。
     private nonisolated static let tempos: [String: Double] = [
-        "pink-dragon": 1.0, "red-dragon": 1.5, "green-dragon": 0.7,
-        "purple-dragon": 0.55, "whale-chan": 0.9,
+        "atlas-bella": 1.0, "atlas-calian": 0.9,
     ]
 
     @Published private(set) var manifest: [PetManifestEntry] = []
@@ -93,7 +101,7 @@ final class PetManager: ObservableObject {
     }
 
     var selectedName: String {
-        selectedEntry?.name ?? meta?.name ?? "桃桃"
+        selectedEntry?.name ?? meta?.name ?? "Bella"
     }
 
     var isSelectedInstalled: Bool {
@@ -122,7 +130,7 @@ final class PetManager: ObservableObject {
         return total
     }
 
-    /// 首启：默认开启桃桃并自动下载（失败静默退避重试）；
+    /// 首启：默认开启 Bella 并自动下载（失败静默退避重试）；
     /// 用户关闭过则永不自动开启。
     func startIfNeeded() {
         guard !started else { return }
@@ -130,6 +138,11 @@ final class PetManager: ObservableObject {
         if userDisabled { isEnabled = false }
         Task {
             await loadManifest()
+            // 形象下架迁移：已选形象不在清单中（如旧龙女/鲸鱼娘）时切到默认 Bella；
+            // 本地旧素材包保留不强制删除，只是不再提供下载/切换。
+            if !manifest.isEmpty, selectedEntry == nil {
+                selectedID = Self.defaultPetID
+            }
             guard isEnabled else { return }
             if isSelectedInstalled {
                 loadMetaAndFrames(action: "idle")
@@ -280,11 +293,14 @@ final class PetManager: ObservableObject {
                 let parts = entry.name.split(separator: "/").map(String.init)
                 let valid = entry.name == "pet.json"
                     || entry.name == "preview.png"
+                    || entry.name == "spritesheet.webp"
+                    || entry.name == "spritesheet.png"
+                    || entry.name == "LICENSE.txt"
                     || (parts.count == 3 && parts[0] == "frames"
                         && parts[2].hasSuffix(".png"))
                 guard valid, !entry.name.contains("..") else { continue }
                 guard let data = reader.data(
-                    for: entry, maxUncompressedBytes: 4 * 1024 * 1024) else {
+                    for: entry, maxUncompressedBytes: 8 * 1024 * 1024) else {
                     throw URLError(.cannotDecodeContentData)
                 }
                 let target = staging.appendingPathComponent(entry.name)
@@ -320,7 +336,7 @@ final class PetManager: ObservableObject {
     private func showBubbleIfNeeded() {
         guard !bubbleShown, isEnabled, isSelectedInstalled else { return }
         bubbleShown = true
-        bubbleText = "我是桃桃～不喜欢可以在设置里换形象或关闭我哦"
+        bubbleText = "我是 Bella～不喜欢可以在设置里换形象或关闭我哦"
         Task {
             try? await Task.sleep(nanoseconds: 6_000_000_000)
             if bubbleText != nil { bubbleText = nil }
@@ -332,8 +348,12 @@ final class PetManager: ObservableObject {
         let dir = Self.directory(for: selectedID)
         let metaURL = dir.appendingPathComponent("pet.json")
         guard let data = try? Data(contentsOf: metaURL),
-              let decoded = try? JSONDecoder().decode(PetPackMeta.self, from: data),
-              let spec = decoded.actions[action] else { return ([], 6) }
+              let decoded = try? JSONDecoder().decode(PetPackMeta.self, from: data)
+        else { return ([], 6) }
+        if decoded.type == "atlas" {
+            return Self.atlasFrames(dir: dir, meta: decoded, action: action)
+        }
+        guard let spec = decoded.actions?[action] else { return ([], 6) }
         var loaded: [UIImage] = []
         for index in 0..<spec.frames {
             let url = dir.appendingPathComponent(
@@ -361,8 +381,15 @@ final class PetManager: ObservableObject {
             frames = []
             return
         }
-        let resolved = meta.actions[action] != nil ? action : "idle"
-        guard let spec = meta.actions[resolved] else { return }
+        if meta.type == "atlas" {
+            let loaded = Self.atlasFrames(dir: dir, meta: meta, action: action)
+            currentAction = action
+            currentFPS = loaded.fps
+            frames = loaded.frames
+            return
+        }
+        let resolved = meta.actions?[action] != nil ? action : "idle"
+        guard let spec = meta.actions?[resolved] else { return }
         currentAction = resolved
         let tempo = meta.tempo ?? Self.tempos[selectedID] ?? 1.0
         let cappedTempo = min(max(tempo, 0.7), 1.2)
@@ -376,6 +403,41 @@ final class PetManager: ObservableObject {
             }
         }
         frames = loaded
+    }
+
+    /// Codex Pets 图集行映射：行序 idle/running-right/running-left/
+    /// waving/jumping/failed/waiting/running/review（+v2 看向行）。
+    /// 我们状态→行：drag=failed 挣扎，dock=waiting，tap=waving，
+    /// update=review，downloading=running，done=jumping，
+    /// sleep=idle 慢速。帧数按规范逐行，fps 按行时序近似。
+    private nonisolated static func atlasFrames(
+        dir: URL, meta: PetPackMeta, action: String
+    ) -> (frames: [UIImage], fps: Double) {
+        // (行, 帧数, fps)
+        let rows: [String: (Int, Int, Double)] = [
+            "idle": (0, 6, 5), "drag": (5, 8, 7), "dock": (6, 6, 6),
+            "tap": (3, 4, 7), "update": (8, 6, 6),
+            "downloading": (7, 6, 8), "done": (4, 5, 7),
+            "sleep": (0, 6, 2),
+        ]
+        let (row, count, fps) = rows[action] ?? rows["idle"]!
+        let sheetName = meta.spritesheet ?? "spritesheet.webp"
+        let sheetURL = dir.appendingPathComponent(sheetName)
+        // ImageIO 原生解 WebP/PNG。
+        guard let source = CGImageSourceCreateWithURL(sheetURL as CFURL, nil),
+              let sheet = CGImageSourceCreateImageAtIndex(source, 0, nil)
+        else { return ([], fps) }
+        let cellW = meta.cellWidth ?? 192
+        let cellH = meta.cellHeight ?? 208
+        var loaded: [UIImage] = []
+        for col in 0..<count {
+            let rect = CGRect(x: col * cellW, y: row * cellH,
+                              width: cellW, height: cellH)
+            if let cropped = sheet.cropping(to: rect) {
+                loaded.append(UIImage(cgImage: cropped))
+            }
+        }
+        return (loaded, fps)
     }
 }
 

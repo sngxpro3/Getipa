@@ -8,7 +8,7 @@
 
 轻量版 IPA 商店客户端（iOS）：商店化浏览 GitHub Release 中带 IPA 的开源项目，支持本地下载，并可一键转入 LCSign 完成签名与安装。
 
-当前版本：**v1.3.10 (23)**。版本号在 Git tag、Xcode 工程（`MARKETING_VERSION`）、`Info.plist` 与 App 内「设置」页四处保持一致。
+当前版本：**v1.4.0 (24)**。版本号在 Git tag、Xcode 工程（`MARKETING_VERSION`）、`Info.plist` 与 App 内「设置」页四处保持一致。
 
 开发者：**公众号少年歌行pro**
 
@@ -106,6 +106,13 @@ Getipa 通过 `LSApplicationQueriesSchemes`（含 `loadcontroller`）检测 LCSi
 ## 更新日志
 
 > 维护约定：每个版本发布时在此逐项详细记录新增功能与优化（中文条目、写清用户可见的变化），便于转发与抄录；新版本条目加在最上方，历史条目不删改。
+
+### v1.4.0 (24)
+
+- 桌宠接入 Codex Pets 图集形象：引擎新增 `type:"atlas"` 包格式（spritesheet.webp 图集，192×208 单元格，v1 8×9 / v2 8×11，ImageIO 解 WebP），清单只保留图集形象。
+- 图集行映射到桌宠状态：待机=idle、拖动=failed 挣扎、吸边=waiting、点按=waving 挥手、有更新=review、下载中=running 忙碌、完成=jumping 跳跃、睡觉=idle 慢速——动作均为真画逐帧（走路/挥手/跳跃）。
+- 形象清单只留两套图集形象：Bella（默认）与守护者 Calian，来自 senyo888/codex-pets（CC BY 4.0，设置页与素材包内署名）；原龙女四套与鲸鱼娘下架，清单不再提供，已下载的本地素材保留不强制删除，当前形象为下架形象的用户自动迁移到 Bella。
+- 图外触摸穿透（v1.3.10 PassthroughWindow）保持不变。
 
 ### v1.3.10 (23)
 

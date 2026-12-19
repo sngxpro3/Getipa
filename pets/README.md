@@ -3,7 +3,10 @@
 Getipa 内部桌宠的远程下载素材包。App 本体不内置素材，用户在设置中选择桌宠时才按需下载对应 zip 到本地缓存。
 
 - 总清单：`pets.json`（形象名/人设/预览图/包大小/版本/下载地址）
-- 每套一个 zip：`frames/<动作>/000.png...` 逐帧透明 PNG（384x384）+ `pet.json` 元数据 + `preview.png`
-- 动作：idle 待机 / drag 拖拽挣扎 / dock 吸边探头 / tap 点按反应 / update 有更新举牌 / downloading 下载忙碌 / done 下载完成 / sleep 睡觉
+- 图集包（`type:"atlas"`）：`spritesheet.webp` 图集（192×208 单元格，v2 8×11）+ `pet.json` 元数据 + `preview.png` + `LICENSE.txt` 署名
+- 状态映射：待机 idle / 拖动 failed / 吸边 waiting / 点按 waving / 有更新 review / 下载中 running / 完成 jumping / 睡觉 idle 慢速
 
-形象：粉龙女桃桃（温柔姐姐）、红龙女焰焰（元气傲娇）、绿龙女芽芽（治愈天然）、紫龙女幽幽（神秘慵懒）为少年歌行原创；鲸鱼娘饭饭设定与素材灵感来自 Neko3000/deepseek-whalechan（MIT / CC-BY-NC-SA 4.0，非商用，致谢原作者与社区）。
+## 形象（只留两套）
+
+- **Bella**（默认）、**守护者 Calian**：来自 [senyo888/codex-pets](https://github.com/senyo888/codex-pets)，授权 CC BY 4.0，署名见包内 LICENSE.txt 与清单 credit。
+- 原龙女四套（桃桃/焰焰/芽芽/幽幽）与鲸鱼娘饭饭已下架，清单不再提供；已下载用户的本地素材保留不强制删除。

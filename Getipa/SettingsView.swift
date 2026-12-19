@@ -32,7 +32,7 @@ struct SettingsView: View {
     @Environment(\.scenePhase) private var scenePhase
 
     static var versionText: String {
-        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.3.10"
+        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.4.0"
         let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "19"
         return "v\(version) (\(build))"
     }
@@ -337,7 +337,7 @@ struct SettingsView: View {
                     } label: {
                         Label("桌宠形象与开关", systemImage: "pawprint.fill")
                     }
-                    Text("默认开启粉龙女·桃桃陪伴；可更换五套形象（预览免下载，点选才下载素材包）或关闭，关闭后不会自动开启。")
+                    Text("默认开启 Bella 陪伴；可更换形象（预览免下载，点选才下载素材包）或关闭，关闭后不会自动开启。")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)

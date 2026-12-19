@@ -18,9 +18,30 @@ struct PetManifestEntry: Codable, Identifiable, Hashable {
     var download: String
     var credit: String?
     var type: String?
+    // 清单 v2 商店元数据（全部可选，旧清单条目自动兜底）。
+    var englishName: String?
+    var category: String?
+    var work: String?
+    var vendor: String?
+    var tags: [String]?
+    var license: String?
+    var author: String?
+    var spriteVersion: Int?
+    var recommended: Int?
 
     var previewURL: String { PetManager.baseURL + preview }
     var downloadURL: String { PetManager.baseURL + download }
+    var categoryName: String { category ?? "原创" }
+    var workName: String { work ?? "原创" }
+    var vendorName: String { vendor ?? "社区" }
+    var licenseName: String { license ?? "见署名" }
+    var recommendedWeight: Int { recommended ?? 0 }
+    var searchText: String {
+        ([name, englishName, persona, description, categoryName,
+          workName, vendorName, licenseName, author, credit]
+            .compactMap { $0 } + (tags ?? []))
+            .joined(separator: " ").lowercased()
+    }
 }
 
 private struct PetManifest: Decodable {
@@ -354,7 +375,12 @@ final class PetManager: ObservableObject {
 
     /// 设置页动作预览：读当前形象指定动作帧（不切换悬浮层状态）。
     func previewFrames(action: String) -> (frames: [UIImage], fps: Double) {
-        let dir = Self.directory(for: selectedID)
+        previewFrames(entryID: selectedID, action: action)
+    }
+
+    func previewFrames(entryID: String, action: String)
+        -> (frames: [UIImage], fps: Double) {
+        let dir = Self.directory(for: entryID)
         let metaURL = dir.appendingPathComponent("pet.json")
         guard let data = try? Data(contentsOf: metaURL),
               let decoded = try? JSONDecoder().decode(PetPackMeta.self, from: data)
@@ -990,31 +1016,80 @@ final class PetWindowController: NSObject {
 struct PetSettingsView: View {
     @ObservedObject private var pet = PetManager.shared
     @State private var isLoading = false
+    @State private var query = ""
+    @State private var category = "全部"
+    @State private var workFilter: String?
+    @State private var vendorFilter: String?
+    @State private var licenseFilter: String?
+    @State private var onlyDownloaded = false
+    @State private var sort = "推荐"
+
+    private let categories = ["全部", "推荐", "AI娘", "动漫", "游戏",
+                              "原创", "吉祥物", "动物"]
+    private let sorts = ["推荐", "最新", "名称", "大小"]
+
+    private var filtered: [PetManifestEntry] {
+        var list = pet.manifest
+        if category == "推荐" {
+            list = list.filter { $0.recommendedWeight > 0 }
+        } else if category != "全部" {
+            list = list.filter { $0.categoryName == category }
+        }
+        if let workFilter { list = list.filter { $0.workName == workFilter } }
+        if let vendorFilter {
+            list = list.filter { $0.vendorName == vendorFilter }
+        }
+        if let licenseFilter {
+            list = list.filter { $0.licenseName == licenseFilter }
+        }
+        if onlyDownloaded {
+            list = list.filter { pet.installedVersions[$0.id] != nil }
+        }
+        let q = query.trimmingCharacters(in: .whitespaces).lowercased()
+        if !q.isEmpty {
+            list = list.filter { $0.searchText.contains(q) }
+        }
+        switch sort {
+        case "名称":
+            list.sort { $0.name.localizedCompare($1.name) == .orderedAscending }
+        case "大小":
+            list.sort { ($0.size ?? 0) < ($1.size ?? 0) }
+        case "最新":
+            list.sort { $0.version > $1.version }
+        default:
+            list.sort { $0.recommendedWeight > $1.recommendedWeight }
+        }
+        // 已下载置顶（当前使用中再优先），组内保持所选排序。
+        return list.sorted { a, b in
+            let rank: (PetManifestEntry) -> Int = { entry in
+                if entry.id == pet.selectedID && pet.isEnabled { return 0 }
+                return pet.installedVersions[entry.id] != nil ? 1 : 2
+            }
+            return rank(a) < rank(b)
+        }
+    }
+
+    private func options(_ key: (PetManifestEntry) -> String) -> [String] {
+        Array(Set(pet.manifest.map(key))).sorted()
+    }
 
     var body: some View {
-        List {
-            Section {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
                 Toggle("开启桌宠", isOn: Binding(
                     get: { pet.isEnabled },
                     set: { pet.setEnabled($0) }))
-                Text("桌宠在 App 内悬浮陪伴：空闲会自己走动、挥手、跳跃、思考、看向你点过的地方；可拖拽、吸边探头，有更新会提醒（点按跳更新页），下载时忙碌。素材按需下载，不占用 App 本体体积；关闭后不会自动开启。")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
+                Text("桌宠在 App 内悬浮陪伴：空闲会自己走动、挥手、跳跃、思考、看向你点过的地方；可拖拽、吸边探头，有更新会提醒，下载时忙碌。素材按需下载，不占用 App 本体体积；关闭后不会自动开启。")
+                    .font(.caption).foregroundStyle(.secondary)
                 if let error = pet.downloadError {
                     Text(error).font(.caption).foregroundStyle(.red)
                 }
-            }
-
-            Section("动作预览（点动作名即播放，逐项验收）") {
                 if pet.isSelectedInstalled {
+                    Text("动作预览（点动作名即播放）").font(.headline)
                     PetActionPreviewView()
-                } else {
-                    Text("先下载一个形象后可预览全部动作。")
-                        .font(.caption).foregroundStyle(.secondary)
                 }
-            }
-            Section("选择形象（预览免下载，点选才下载素材包）") {
+                categoryBar
+                filterBar
                 if pet.manifest.isEmpty {
                     if let error = pet.manifestError {
                         Text(error).font(.caption).foregroundStyle(.secondary)
@@ -1026,16 +1101,123 @@ struct PetSettingsView: View {
                                 .font(.caption).foregroundStyle(.secondary)
                         }
                     }
+                } else if filtered.isEmpty {
+                    Text("没有符合条件的桌宠，换个关键词或清除筛选试试。")
+                        .font(.caption).foregroundStyle(.secondary)
+                } else {
+                    Text("共 \(filtered.count) 只 · 已下载置顶")
+                        .font(.caption).foregroundStyle(.secondary)
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 150),
+                                                  spacing: 12)],
+                              spacing: 12) {
+                        ForEach(filtered) { entry in
+                            NavigationLink {
+                                PetDetailView(entry: entry)
+                            } label: {
+                                petCard(entry)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
                 }
-                ForEach(pet.manifest) { entry in
-                    petRow(entry)
+            }
+            .padding()
+        }
+        .navigationTitle("桌宠商店")
+        .navigationBarTitleDisplayMode(.inline)
+        .searchable(text: $query,
+                    prompt: "搜中文名 / 作品 / 厂商 / 标签")
+        .task { await reload() }
+        .refreshable { await reload() }
+    }
+
+    private var categoryBar: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ForEach(categories, id: \.self) { item in
+                    Button(item) { category = item }
+                        .buttonStyle(.bordered)
+                        .tint(category == item ? .accentColor : .secondary)
+                        .controlSize(.small)
                 }
             }
         }
-        .navigationTitle("桌宠")
-        .navigationBarTitleDisplayMode(.inline)
-        .task { await reload() }
-        .refreshable { await reload() }
+    }
+
+    private var filterBar: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                filterMenu(title: workFilter ?? "作品",
+                           values: options { $0.workName },
+                           selection: $workFilter)
+                filterMenu(title: vendorFilter ?? "厂商/来源",
+                           values: options { $0.vendorName },
+                           selection: $vendorFilter)
+                filterMenu(title: licenseFilter ?? "授权",
+                           values: options { $0.licenseName },
+                           selection: $licenseFilter)
+                Button(onlyDownloaded ? "已下载 ✓" : "已下载") {
+                    onlyDownloaded.toggle()
+                }
+                .buttonStyle(.bordered)
+                .tint(onlyDownloaded ? .accentColor : .secondary)
+                .controlSize(.small)
+                Menu("排序：\(sort)") {
+                    ForEach(sorts, id: \.self) { item in
+                        Button(item) { sort = item }
+                    }
+                }
+                .buttonStyle(.bordered).controlSize(.small)
+                if workFilter != nil || vendorFilter != nil
+                    || licenseFilter != nil || onlyDownloaded {
+                    Button("清除筛选") {
+                        workFilter = nil; vendorFilter = nil
+                        licenseFilter = nil; onlyDownloaded = false
+                    }
+                    .buttonStyle(.bordered).controlSize(.small)
+                }
+            }
+        }
+    }
+
+    private func filterMenu(title: String, values: [String],
+                            selection: Binding<String?>) -> some View {
+        Menu(title) {
+            Button("全部") { selection.wrappedValue = nil }
+            ForEach(values, id: \.self) { value in
+                Button(value) { selection.wrappedValue = value }
+            }
+        }
+        .buttonStyle(.bordered).controlSize(.small)
+    }
+
+    @ViewBuilder
+    private func petCard(_ entry: PetManifestEntry) -> some View {
+        let installed = pet.installedVersions[entry.id] != nil
+        let isCurrent = pet.selectedID == entry.id && pet.isEnabled
+        VStack(alignment: .leading, spacing: 6) {
+            PetPreviewImage(urlString: entry.previewURL)
+                .frame(height: 110)
+                .frame(maxWidth: .infinity)
+            HStack(spacing: 6) {
+                Text(entry.name).font(.headline).lineLimit(1)
+                if isCurrent {
+                    Badge(text: "使用中", color: .green)
+                } else if installed {
+                    Badge(text: "已下载", color: .blue)
+                }
+                if pet.hasUpdate(entry) {
+                    Badge(text: "可更新", color: .orange)
+                }
+            }
+            Text("\(entry.workName) · \(entry.categoryName)")
+                .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            Text("\(Format.fileSize(entry.size ?? 0)) · v\(entry.version)")
+                .font(.caption2).foregroundStyle(.secondary)
+        }
+        .padding(10)
+        .background(Color.secondary.opacity(0.08),
+                    in: RoundedRectangle(cornerRadius: 14))
     }
 
     private func reload() async {
@@ -1044,83 +1226,101 @@ struct PetSettingsView: View {
         await pet.loadManifest()
         isLoading = false
     }
+}
 
-    @ViewBuilder
-    private func petRow(_ entry: PetManifestEntry) -> some View {
+/// 桌宠详情：大预览、动作预览（已下载）、署名授权、下载/启用/删除。
+private struct PetDetailView: View {
+    let entry: PetManifestEntry
+    @ObservedObject private var pet = PetManager.shared
+
+    var body: some View {
         let installed = pet.installedVersions[entry.id] != nil
         let isCurrent = pet.selectedID == entry.id && pet.isEnabled
-        HStack(spacing: 12) {
-            PetPreviewImage(urlString: entry.previewURL)
-                .frame(width: 64, height: 64)
-            VStack(alignment: .leading, spacing: 3) {
-                HStack(spacing: 6) {
-                    Text(entry.name).font(.headline)
-                    if isCurrent {
-                        Badge(text: "使用中", color: .green)
-                    } else if installed {
-                        Badge(text: "已下载", color: .blue)
-                    }
-                    if pet.hasUpdate(entry) {
-                        Badge(text: "素材可更新", color: .orange)
-                    }
-                }
+        List {
+            Section {
+                PetPreviewImage(urlString: entry.previewURL)
+                    .frame(height: 220)
+                    .frame(maxWidth: .infinity)
                 if let persona = entry.persona {
-                    Text(persona).font(.caption).foregroundStyle(.secondary)
+                    Text(persona).font(.subheadline)
+                        .foregroundStyle(.secondary)
                 }
                 if let description = entry.description {
-                    Text(description)
-                        .font(.caption2).foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                Text(sizeText(entry))
-                    .font(.caption2).foregroundStyle(.secondary)
-                if let credit = entry.credit {
-                    Text(credit).font(.caption2).foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
+                    Text(description).font(.caption)
+                        .foregroundStyle(.secondary)
                 }
             }
-            Spacer(minLength: 0)
-            VStack(spacing: 8) {
+            Section("信息") {
+                LabeledContent("中文名", value: entry.name)
+                if let englishName = entry.englishName {
+                    LabeledContent("英文名", value: englishName)
+                }
+                LabeledContent("分类", value: entry.categoryName)
+                LabeledContent("作品", value: entry.workName)
+                LabeledContent("厂商/来源", value: entry.vendorName)
+                if let author = entry.author {
+                    LabeledContent("作者", value: author)
+                }
+                LabeledContent("授权", value: entry.licenseName)
+                if let tags = entry.tags, !tags.isEmpty {
+                    LabeledContent("标签", value: tags.joined(separator: "、"))
+                }
+                LabeledContent("素材包",
+                               value: "\(Format.fileSize(entry.size ?? 0)) · v\(entry.version)")
+                if let spriteVersion = entry.spriteVersion {
+                    LabeledContent("图集版本",
+                                   value: spriteVersion >= 2
+                                       ? "v2（含16方向看向）" : "v1")
+                }
+                if installed {
+                    LabeledContent("本地占用",
+                                   value: Format.fileSize(
+                                       pet.installedSize(entry.id)))
+                }
+                if let credit = entry.credit {
+                    Text(credit).font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            if installed {
+                Section("动作预览") {
+                    PetActionPreviewView(entryID: entry.id)
+                }
+            }
+            Section {
                 if pet.downloadingID == entry.id {
-                    ProgressView().controlSize(.small)
+                    HStack {
+                        ProgressView().controlSize(.small)
+                        Text("下载中…")
+                    }
                 } else {
-                    Button(isCurrent ? "使用中" : (installed ? "使用" : "下载使用")) {
+                    Button(isCurrent ? "使用中"
+                           : (installed ? "使用这个形象" : "下载并使用")) {
                         pet.setEnabled(true)
                         Task { await pet.select(entry) }
                     }
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(.small)
                     .disabled(isCurrent)
                     if pet.hasUpdate(entry) {
                         Button("更新素材") {
                             Task { await pet.download(entry, silent: false) }
                         }
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
                     }
                     if installed {
-                        Button("删除", role: .destructive) {
+                        Button("删除本地素材", role: .destructive) {
                             if pet.selectedID == entry.id {
                                 pet.setEnabled(false)
                             }
                             pet.deleteInstalled(entry)
                         }
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
                     }
+                }
+                if let error = pet.downloadError {
+                    Text(error).font(.caption).foregroundStyle(.red)
                 }
             }
         }
-        .padding(.vertical, 4)
-    }
-
-    private func sizeText(_ entry: PetManifestEntry) -> String {
-        var parts = ["素材包 \(Format.fileSize(entry.size ?? 0))",
-                     "版本 \(entry.version)"]
-        if pet.installedVersions[entry.id] != nil {
-            parts.append("本地占用 \(Format.fileSize(pet.installedSize(entry.id)))")
-        }
-        return parts.joined(separator: " · ")
+        .navigationTitle(entry.name)
+        .navigationBarTitleDisplayMode(.inline)
     }
 }
 
@@ -1164,6 +1364,7 @@ private struct PetPreviewImage: View {
 
 /// 动作预览：设置页内播放当前形象各动作，证明动作存在且可感知。
 private struct PetActionPreviewView: View {
+    var entryID: String? = nil
     @ObservedObject private var pet = PetManager.shared
     @State private var action = "idle"
     @State private var frames: [UIImage] = []
@@ -1209,7 +1410,7 @@ private struct PetActionPreviewView: View {
     }
     private func play(_ name: String) {
         action = name
-        let loaded = pet.previewFrames(action: name)
+        let loaded = pet.previewFrames(entryID: entryID ?? pet.selectedID, action: name)
         frames = loaded.frames
         fps = loaded.fps
         index = 0

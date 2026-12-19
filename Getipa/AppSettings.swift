@@ -197,7 +197,7 @@ enum DisplayMirror {
                 request.setValue("no-cache", forHTTPHeaderField: "Cache-Control")
                 request.setValue("no-cache", forHTTPHeaderField: "Pragma")
             }
-            request.setValue("Getipa/1.4.7 (iOS)", forHTTPHeaderField: "User-Agent")
+            request.setValue("Getipa/1.5.0 (iOS)", forHTTPHeaderField: "User-Agent")
             do {
                 let (data, response) = try await URLSession.shared.data(for: request)
                 if let http = response as? HTTPURLResponse, http.statusCode == 200 {
@@ -228,7 +228,7 @@ enum DisplayMirror {
 enum MirrorExamples {
     static let prefixes: [String] = [
         "https://gh-proxy.com/",
-        "https://ghproxy.net/",
+        "https://gh-proxy.net/",
         "https://gh-proxy.org/",
     ]
 }

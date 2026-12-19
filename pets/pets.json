@@ -1,5 +1,5 @@
 {
-  "version": 1,
+  "version": 2,
   "pets": [
     {
       "id": "atlas-whalechan",
@@ -12,7 +12,20 @@
       "download": "atlas-whalechan.zip",
       "type": "atlas",
       "credit": "形象来自 rullerzhou-afk/clawd-on-desk 鲸鱼娘主题（鹿鹿制作，原始素材署名 ZipZipPipe、上善无形，上游 Neko3000/deepseek-whalechan），CC BY-NC-SA 4.0，非商业使用；抽帧缩放改编，相同协议发布",
-      "default": true
+      "default": true,
+      "englishName": "Whale-chan",
+      "category": "AI娘",
+      "work": "DeepSeek",
+      "vendor": "DeepSeek",
+      "tags": [
+        "鲸鱼娘",
+        "女仆",
+        "蓝发"
+      ],
+      "license": "CC BY-NC-SA 4.0",
+      "author": "ZipZipPipe/上善无形",
+      "spriteVersion": 1,
+      "recommended": 100
     },
     {
       "id": "atlas-bella",
@@ -24,7 +37,19 @@
       "preview": "atlas-bella-preview.png",
       "download": "atlas-bella.zip",
       "type": "atlas",
-      "credit": "形象来自 senyo888/codex-pets，CC BY 4.0"
+      "credit": "形象来自 senyo888/codex-pets，CC BY 4.0",
+      "englishName": "Bella",
+      "category": "原创",
+      "work": "原创",
+      "vendor": "senyo888/codex-pets",
+      "tags": [
+        "水晶",
+        "守护者"
+      ],
+      "license": "CC BY 4.0",
+      "author": "senyo888",
+      "spriteVersion": 2,
+      "recommended": 90
     },
     {
       "id": "atlas-calian",
@@ -36,7 +61,19 @@
       "preview": "atlas-calian-preview.png",
       "download": "atlas-calian.zip",
       "type": "atlas",
-      "credit": "形象来自 senyo888/codex-pets，CC BY 4.0"
+      "credit": "形象来自 senyo888/codex-pets，CC BY 4.0",
+      "englishName": "Calian",
+      "category": "原创",
+      "work": "原创",
+      "vendor": "senyo888/codex-pets",
+      "tags": [
+        "守护者",
+        "战术"
+      ],
+      "license": "CC BY 4.0",
+      "author": "senyo888",
+      "spriteVersion": 2,
+      "recommended": 85
     },
     {
       "id": "atlas-gptv1",
@@ -48,7 +85,19 @@
       "preview": "atlas-gptv1-preview.png",
       "download": "atlas-gptv1.zip",
       "type": "atlas",
-      "credit": "形象来自 weit0529/gpt-pet（角色参考 ZipZipPipe），MIT；经 shenliuyu18/dafeiyu-pet-assets 转码包引入"
+      "credit": "形象来自 weit0529/gpt-pet（角色参考 ZipZipPipe），MIT；经 shenliuyu18/dafeiyu-pet-assets 转码包引入",
+      "englishName": "GPT Girl v1",
+      "category": "AI娘",
+      "work": "ChatGPT",
+      "vendor": "OpenAI",
+      "tags": [
+        "白龙娘",
+        "龙女"
+      ],
+      "license": "MIT",
+      "author": "weit0529",
+      "spriteVersion": 1,
+      "recommended": 80
     },
     {
       "id": "atlas-gptv2",
@@ -60,7 +109,19 @@
       "preview": "atlas-gptv2-preview.png",
       "download": "atlas-gptv2.zip",
       "type": "atlas",
-      "credit": "动画来自 hunmer/aboutme-pets，基础立绘 lokicorvus/crosspet，CC BY-NC-SA 4.0 非商业署名相同共享；抽帧重排改编"
+      "credit": "动画来自 hunmer/aboutme-pets，基础立绘 lokicorvus/crosspet，CC BY-NC-SA 4.0 非商业署名相同共享；抽帧重排改编",
+      "englishName": "GPT Girl v2",
+      "category": "AI娘",
+      "work": "ChatGPT",
+      "vendor": "OpenAI",
+      "tags": [
+        "白龙娘",
+        "龙女"
+      ],
+      "license": "CC BY-NC-SA 4.0",
+      "author": "hunmer/lokicorvus",
+      "spriteVersion": 1,
+      "recommended": 82
     },
     {
       "id": "atlas-claude",
@@ -72,7 +133,19 @@
       "preview": "atlas-claude-preview.png",
       "download": "atlas-claude.zip",
       "type": "atlas",
-      "credit": "动画来自 hunmer/aboutme-pets，基础立绘 lokicorvus/crosspet，CC BY-NC-SA 4.0 非商业署名相同共享；抽帧重排改编"
+      "credit": "动画来自 hunmer/aboutme-pets，基础立绘 lokicorvus/crosspet，CC BY-NC-SA 4.0 非商业署名相同共享；抽帧重排改编",
+      "englishName": "Claude Girl",
+      "category": "AI娘",
+      "work": "Claude",
+      "vendor": "Anthropic",
+      "tags": [
+        "橙发",
+        "书卷"
+      ],
+      "license": "CC BY-NC-SA 4.0",
+      "author": "hunmer/lokicorvus",
+      "spriteVersion": 1,
+      "recommended": 88
     },
     {
       "id": "atlas-gemini",
@@ -84,7 +157,19 @@
       "preview": "atlas-gemini-preview.png",
       "download": "atlas-gemini.zip",
       "type": "atlas",
-      "credit": "动画来自 hunmer/aboutme-pets，基础立绘 lokicorvus/crosspet，CC BY-NC-SA 4.0 非商业署名相同共享；抽帧重排改编"
+      "credit": "动画来自 hunmer/aboutme-pets，基础立绘 lokicorvus/crosspet，CC BY-NC-SA 4.0 非商业署名相同共享；抽帧重排改编",
+      "englishName": "Gemini Girl",
+      "category": "AI娘",
+      "work": "Gemini",
+      "vendor": "Google",
+      "tags": [
+        "猫耳",
+        "紫发"
+      ],
+      "license": "CC BY-NC-SA 4.0",
+      "author": "hunmer/lokicorvus",
+      "spriteVersion": 1,
+      "recommended": 78
     },
     {
       "id": "atlas-glm",
@@ -96,7 +181,19 @@
       "preview": "atlas-glm-preview.png",
       "download": "atlas-glm.zip",
       "type": "atlas",
-      "credit": "动画来自 hunmer/aboutme-pets，基础立绘 lokicorvus/crosspet，CC BY-NC-SA 4.0 非商业署名相同共享；抽帧重排改编"
+      "credit": "动画来自 hunmer/aboutme-pets，基础立绘 lokicorvus/crosspet，CC BY-NC-SA 4.0 非商业署名相同共享；抽帧重排改编",
+      "englishName": "GLM Girl",
+      "category": "AI娘",
+      "work": "GLM",
+      "vendor": "智谱AI",
+      "tags": [
+        "狐耳",
+        "黑发"
+      ],
+      "license": "CC BY-NC-SA 4.0",
+      "author": "hunmer/lokicorvus",
+      "spriteVersion": 1,
+      "recommended": 70
     },
     {
       "id": "atlas-grok",
@@ -108,7 +205,18 @@
       "preview": "atlas-grok-preview.png",
       "download": "atlas-grok.zip",
       "type": "atlas",
-      "credit": "动画来自 hunmer/aboutme-pets，基础立绘 lokicorvus/crosspet，CC BY-NC-SA 4.0 非商业署名相同共享；抽帧重排改编"
+      "credit": "动画来自 hunmer/aboutme-pets，基础立绘 lokicorvus/crosspet，CC BY-NC-SA 4.0 非商业署名相同共享；抽帧重排改编",
+      "englishName": "Grok Girl",
+      "category": "AI娘",
+      "work": "Grok",
+      "vendor": "xAI",
+      "tags": [
+        "AI娘"
+      ],
+      "license": "CC BY-NC-SA 4.0",
+      "author": "hunmer/lokicorvus",
+      "spriteVersion": 1,
+      "recommended": 72
     },
     {
       "id": "atlas-kimi",
@@ -120,7 +228,18 @@
       "preview": "atlas-kimi-preview.png",
       "download": "atlas-kimi.zip",
       "type": "atlas",
-      "credit": "动画来自 hunmer/aboutme-pets，基础立绘 lokicorvus/crosspet，CC BY-NC-SA 4.0 非商业署名相同共享；抽帧重排改编"
+      "credit": "动画来自 hunmer/aboutme-pets，基础立绘 lokicorvus/crosspet，CC BY-NC-SA 4.0 非商业署名相同共享；抽帧重排改编",
+      "englishName": "Kimi Girl",
+      "category": "AI娘",
+      "work": "Kimi",
+      "vendor": "月之暗面",
+      "tags": [
+        "AI娘"
+      ],
+      "license": "CC BY-NC-SA 4.0",
+      "author": "hunmer/lokicorvus",
+      "spriteVersion": 1,
+      "recommended": 74
     },
     {
       "id": "atlas-qwen",
@@ -132,7 +251,568 @@
       "preview": "atlas-qwen-preview.png",
       "download": "atlas-qwen.zip",
       "type": "atlas",
-      "credit": "动画来自 hunmer/aboutme-pets，基础立绘 lokicorvus/crosspet，CC BY-NC-SA 4.0 非商业署名相同共享；抽帧重排改编"
+      "credit": "动画来自 hunmer/aboutme-pets，基础立绘 lokicorvus/crosspet，CC BY-NC-SA 4.0 非商业署名相同共享；抽帧重排改编",
+      "englishName": "Qwen Girl",
+      "category": "AI娘",
+      "work": "通义千问",
+      "vendor": "阿里巴巴",
+      "tags": [
+        "AI娘",
+        "大小姐"
+      ],
+      "license": "CC BY-NC-SA 4.0",
+      "author": "hunmer/lokicorvus",
+      "spriteVersion": 1,
+      "recommended": 76
+    },
+    {
+      "id": "atlas-miku-sea",
+      "name": "初音未来·海色",
+      "englishName": "Hatsune Miku (Sea)",
+      "persona": "海色夏装歌姬",
+      "description": "草帽白蝴蝶结、蓝白裙装与青色双马尾的夏日初音，含 16 方向环视。",
+      "version": "1.0.0",
+      "size": 3570737,
+      "preview": "atlas-miku-sea-preview.png",
+      "download": "atlas-miku-sea.zip",
+      "type": "atlas",
+      "credit": "形象来自 legeling/awesome-codex-pet 社区同人宠物（miku-sea--legeling，作者 legeling），CC BY-NC 4.0 非商业使用；非官方同人作品，角色权利归各自权利方（Crypton Future Media），与官方无关联、未获背书。来源：https://github.com/legeling/awesome-codex-pet/tree/main/pets/miku-sea--legeling",
+      "category": "动漫",
+      "work": "VOCALOID",
+      "vendor": "Crypton Future Media",
+      "tags": [
+        "虚拟歌手",
+        "夏装",
+        "双马尾"
+      ],
+      "license": "CC BY-NC 4.0",
+      "author": "legeling",
+      "spriteVersion": 2,
+      "recommended": 100
+    },
+    {
+      "id": "atlas-frieren",
+      "name": "芙莉莲",
+      "englishName": "Frieren",
+      "persona": "银发精灵魔法使",
+      "description": "千年精灵魔法使芙莉莲，慢悠悠待机、挥手与思考，陪你把漫长时光过成日常。",
+      "version": "1.0.0",
+      "size": 2653306,
+      "preview": "atlas-frieren-preview.png",
+      "download": "atlas-frieren.zip",
+      "type": "atlas",
+      "credit": "形象来自 legeling/awesome-codex-pet 社区同人宠物（frieren--lingxiaotian，作者 legeling），CC BY-NC 4.0 非商业使用；非官方同人作品，角色权利归各自权利方（小学馆（原作：山田钟人、阿部司）），与官方无关联、未获背书。来源：https://github.com/legeling/awesome-codex-pet/tree/main/pets/frieren--lingxiaotian",
+      "category": "动漫",
+      "work": "葬送的芙莉莲",
+      "vendor": "小学馆（原作：山田钟人、阿部司）",
+      "tags": [
+        "精灵",
+        "魔法使",
+        "治愈"
+      ],
+      "license": "CC BY-NC 4.0",
+      "author": "legeling",
+      "spriteVersion": 1,
+      "recommended": 98
+    },
+    {
+      "id": "atlas-firefly",
+      "name": "流萤",
+      "englishName": "Firefly",
+      "persona": "白绿金少女",
+      "description": "变身前的流萤，白、薄荷绿与金色配色，温柔安静地陪在桌面。",
+      "version": "1.0.0",
+      "size": 2339130,
+      "preview": "atlas-firefly-preview.png",
+      "download": "atlas-firefly.zip",
+      "type": "atlas",
+      "credit": "形象来自 legeling/awesome-codex-pet 社区同人宠物（firefly--lingxiaotian，作者 legeling），CC BY-NC 4.0 非商业使用；非官方同人作品，角色权利归各自权利方（米哈游（HoYoverse）），与官方无关联、未获背书。来源：https://github.com/legeling/awesome-codex-pet/tree/main/pets/firefly--lingxiaotian",
+      "category": "游戏",
+      "work": "崩坏：星穹铁道",
+      "vendor": "米哈游（HoYoverse）",
+      "tags": [
+        "星核猎手",
+        "萨姆",
+        "温柔"
+      ],
+      "license": "CC BY-NC 4.0",
+      "author": "legeling",
+      "spriteVersion": 1,
+      "recommended": 96
+    },
+    {
+      "id": "atlas-furina",
+      "name": "芙宁娜",
+      "englishName": "Furina",
+      "persona": "枫丹大明星",
+      "description": "蓝白礼帽与剧场风装扮的芙宁娜，戏剧感十足地待机与挥手。",
+      "version": "1.0.0",
+      "size": 2085519,
+      "preview": "atlas-furina-preview.png",
+      "download": "atlas-furina.zip",
+      "type": "atlas",
+      "credit": "形象来自 legeling/awesome-codex-pet 社区同人宠物（furina--lingxiaotian，作者 legeling），CC BY-NC 4.0 非商业使用；非官方同人作品，角色权利归各自权利方（米哈游（HoYoverse）），与官方无关联、未获背书。来源：https://github.com/legeling/awesome-codex-pet/tree/main/pets/furina--lingxiaotian",
+      "category": "游戏",
+      "work": "原神",
+      "vendor": "米哈游（HoYoverse）",
+      "tags": [
+        "枫丹",
+        "水神",
+        "戏剧"
+      ],
+      "license": "CC BY-NC 4.0",
+      "author": "legeling",
+      "spriteVersion": 1,
+      "recommended": 95
+    },
+    {
+      "id": "atlas-bocchi",
+      "name": "后藤独",
+      "englishName": "Hitori Gotoh (Bocchi)",
+      "persona": "社恐吉他手",
+      "description": "抱着吉他的社恐少女小孤独，怯生生待机，忙碌时认真拨弦。",
+      "version": "1.0.0",
+      "size": 2489487,
+      "preview": "atlas-bocchi-preview.png",
+      "download": "atlas-bocchi.zip",
+      "type": "atlas",
+      "credit": "形象来自 legeling/awesome-codex-pet 社区同人宠物（bocchi--lingxiaotian，作者 legeling），CC BY-NC 4.0 非商业使用；非官方同人作品，角色权利归各自权利方（芳文社（原作：はまじあき）），与官方无关联、未获背书。来源：https://github.com/legeling/awesome-codex-pet/tree/main/pets/bocchi--lingxiaotian",
+      "category": "动漫",
+      "work": "孤独摇滚！",
+      "vendor": "芳文社（原作：はまじあき）",
+      "tags": [
+        "吉他",
+        "社恐",
+        "乐队"
+      ],
+      "license": "CC BY-NC 4.0",
+      "author": "legeling",
+      "spriteVersion": 1,
+      "recommended": 90
+    },
+    {
+      "id": "atlas-yae-miko",
+      "name": "八重神子",
+      "englishName": "Yae Miko",
+      "persona": "粉发狐耳宫司",
+      "description": "像素风 Q 版八重神子，含完整 16 方向环视，狡黠又优雅。",
+      "version": "1.0.0",
+      "size": 3322171,
+      "preview": "atlas-yae-miko-preview.png",
+      "download": "atlas-yae-miko.zip",
+      "type": "atlas",
+      "credit": "形象来自 legeling/awesome-codex-pet 社区同人宠物（yae-miko--legeling，作者 legeling），CC BY-NC 4.0 非商业使用；非官方同人作品，角色权利归各自权利方（米哈游（HoYoverse）），与官方无关联、未获背书。来源：https://github.com/legeling/awesome-codex-pet/tree/main/pets/yae-miko--legeling",
+      "category": "游戏",
+      "work": "原神",
+      "vendor": "米哈游（HoYoverse）",
+      "tags": [
+        "稻妻",
+        "狐耳",
+        "像素风"
+      ],
+      "license": "CC BY-NC 4.0",
+      "author": "legeling",
+      "spriteVersion": 2,
+      "recommended": 88
+    },
+    {
+      "id": "atlas-kurimanju",
+      "name": "栗子馒头",
+      "englishName": "Kurimanju",
+      "persona": "圆滚滚前辈",
+      "description": "吉伊卡哇里的栗子馒头前辈，圆润淡定，含 16 方向环视。",
+      "version": "1.0.0",
+      "size": 2462648,
+      "preview": "atlas-kurimanju-preview.png",
+      "download": "atlas-kurimanju.zip",
+      "type": "atlas",
+      "credit": "形象来自 legeling/awesome-codex-pet 社区同人宠物（kurimanju--legeling，作者 legeling），CC BY-NC 4.0 非商业使用；非官方同人作品，角色权利归各自权利方（Nagano），与官方无关联、未获背书。来源：https://github.com/legeling/awesome-codex-pet/tree/main/pets/kurimanju--legeling",
+      "category": "吉祥物",
+      "work": "吉伊卡哇（Chiikawa）",
+      "vendor": "Nagano",
+      "tags": [
+        "Chiikawa",
+        "可爱",
+        "淡定"
+      ],
+      "license": "CC BY-NC 4.0",
+      "author": "legeling",
+      "spriteVersion": 2,
+      "recommended": 86
+    },
+    {
+      "id": "atlas-virtuosa",
+      "name": "塑心阿尔图罗",
+      "englishName": "Virtuosa (Arturo)",
+      "persona": "黑金光环乐手",
+      "description": "黑发金眼、黑金碎片光环与翼状构造的阿尔图罗，含 16 方向环视。",
+      "version": "1.0.0",
+      "size": 2565540,
+      "preview": "atlas-virtuosa-preview.png",
+      "download": "atlas-virtuosa.zip",
+      "type": "atlas",
+      "credit": "形象来自 legeling/awesome-codex-pet 社区同人宠物（virtuosa--legeling，作者 legeling），CC BY-NC 4.0 非商业使用；非官方同人作品，角色权利归各自权利方（鹰角网络），与官方无关联、未获背书。来源：https://github.com/legeling/awesome-codex-pet/tree/main/pets/virtuosa--legeling",
+      "category": "游戏",
+      "work": "明日方舟",
+      "vendor": "鹰角网络",
+      "tags": [
+        "拉特兰",
+        "大提琴",
+        "光环"
+      ],
+      "license": "CC BY-NC 4.0",
+      "author": "legeling",
+      "spriteVersion": 2,
+      "recommended": 80
+    },
+    {
+      "id": "atlas-yuanbao",
+      "name": "元宝",
+      "englishName": "Yuanbao",
+      "persona": "折耳虎斑猫",
+      "description": "灰白折耳虎斑猫，大圆眼半写实风，含 16 方向环视。",
+      "version": "1.0.0",
+      "size": 2740703,
+      "preview": "atlas-yuanbao-preview.png",
+      "download": "atlas-yuanbao.zip",
+      "type": "atlas",
+      "credit": "形象来自 legeling/awesome-codex-pet 社区同人宠物（yuanbao--legeling，作者 legeling），CC BY-NC 4.0 非商业使用；非官方同人作品，角色权利归各自权利方（legeling 社区原创），与官方无关联、未获背书。来源：https://github.com/legeling/awesome-codex-pet/tree/main/pets/yuanbao--legeling",
+      "category": "动物",
+      "work": "原创动物",
+      "vendor": "legeling 社区原创",
+      "tags": [
+        "猫",
+        "折耳",
+        "虎斑"
+      ],
+      "license": "CC BY-NC 4.0",
+      "author": "legeling",
+      "spriteVersion": 2,
+      "recommended": 75
+    },
+    {
+      "id": "atlas-sunny-retriever",
+      "name": "暖阳金毛",
+      "englishName": "Sunny Retriever",
+      "persona": "蜜金色金毛幼犬",
+      "description": "戴青色项圈的蜜金色金毛幼犬，笑容暖阳，含 16 方向环视。",
+      "version": "1.0.0",
+      "size": 3230050,
+      "preview": "atlas-sunny-retriever-preview.png",
+      "download": "atlas-sunny-retriever.zip",
+      "type": "atlas",
+      "credit": "形象来自 legeling/awesome-codex-pet 社区同人宠物（sunny-retriever--legeling，作者 legeling），CC BY-NC 4.0 非商业使用；非官方同人作品，角色权利归各自权利方（legeling 社区原创），与官方无关联、未获背书。来源：https://github.com/legeling/awesome-codex-pet/tree/main/pets/sunny-retriever--legeling",
+      "category": "动物",
+      "work": "原创动物",
+      "vendor": "legeling 社区原创",
+      "tags": [
+        "金毛",
+        "幼犬",
+        "治愈"
+      ],
+      "license": "CC BY-NC 4.0",
+      "author": "legeling",
+      "spriteVersion": 2,
+      "recommended": 74
+    },
+    {
+      "id": "atlas-ember",
+      "name": "小火狐",
+      "englishName": "Ember",
+      "persona": "围巾小狐狸",
+      "description": "戴青色围巾的橙色小狐狸，挥爪打招呼、开心跳跃。",
+      "version": "1.0.0",
+      "size": 1359971,
+      "preview": "atlas-ember-preview.png",
+      "download": "atlas-ember.zip",
+      "type": "atlas",
+      "credit": "形象来自 senyo888/codex-pets 原创宠物（Ember），CC BY 4.0。来源：https://github.com/senyo888/codex-pets/tree/main/pets/ember",
+      "category": "原创",
+      "work": "senyo888/codex-pets 原创",
+      "vendor": "senyo888",
+      "tags": [
+        "狐狸",
+        "围巾",
+        "治愈"
+      ],
+      "license": "CC BY 4.0",
+      "author": "senyo888",
+      "spriteVersion": 2,
+      "recommended": 72
+    },
+    {
+      "id": "atlas-sprout",
+      "name": "小芽",
+      "englishName": "Sprout",
+      "persona": "薄荷小苗",
+      "description": "薄荷绿小苗，叶子好奇地一前一后抬起打招呼。",
+      "version": "1.0.0",
+      "size": 1422220,
+      "preview": "atlas-sprout-preview.png",
+      "download": "atlas-sprout.zip",
+      "type": "atlas",
+      "credit": "形象来自 senyo888/codex-pets 原创宠物（Sprout），CC BY 4.0。来源：https://github.com/senyo888/codex-pets/tree/main/pets/sprout",
+      "category": "原创",
+      "work": "senyo888/codex-pets 原创",
+      "vendor": "senyo888",
+      "tags": [
+        "植物",
+        "萌芽",
+        "治愈"
+      ],
+      "license": "CC BY 4.0",
+      "author": "senyo888",
+      "spriteVersion": 2,
+      "recommended": 70
+    },
+    {
+      "id": "atlas-floaty",
+      "name": "飘飘",
+      "englishName": "Floaty",
+      "persona": "天空蓝小屋灵",
+      "description": "天空蓝小屋灵，金色闪光与聊天气泡尾巴，飘在你身边。",
+      "version": "1.0.0",
+      "size": 2631535,
+      "preview": "atlas-floaty-preview.png",
+      "download": "atlas-floaty.zip",
+      "type": "atlas",
+      "credit": "形象来自 senyo888/codex-pets 原创宠物（Floaty），CC BY 4.0。来源：https://github.com/senyo888/codex-pets/tree/main/pets/floaty",
+      "category": "原创",
+      "work": "senyo888/codex-pets 原创",
+      "vendor": "senyo888",
+      "tags": [
+        "屋灵",
+        "漂浮",
+        "治愈"
+      ],
+      "license": "CC BY 4.0",
+      "author": "senyo888",
+      "spriteVersion": 2,
+      "recommended": 68
+    },
+    {
+      "id": "atlas-aureo",
+      "name": "金龙奥雷欧",
+      "englishName": "Áureo",
+      "persona": "黄金小龙",
+      "description": "戴皮 harness 与琥珀胸宝石的金色小龙，忠诚警觉。",
+      "version": "1.0.0",
+      "size": 3326025,
+      "preview": "atlas-aureo-preview.png",
+      "download": "atlas-aureo.zip",
+      "type": "atlas",
+      "credit": "形象来自 senyo888/codex-pets 原创宠物（Áureo），CC BY 4.0。来源：https://github.com/senyo888/codex-pets/tree/main/pets/aureo",
+      "category": "原创",
+      "work": "senyo888/codex-pets 原创",
+      "vendor": "senyo888",
+      "tags": [
+        "龙",
+        "金色",
+        "宝石"
+      ],
+      "license": "CC BY 4.0",
+      "author": "senyo888",
+      "spriteVersion": 2,
+      "recommended": 66
+    },
+    {
+      "id": "atlas-scarlet",
+      "name": "绯红",
+      "englishName": "Scarlet",
+      "persona": "绯红守护者",
+      "description": "与 Calian 成对的 CGI 守护者，行事果断、收尾利落。",
+      "version": "1.0.0",
+      "size": 2366550,
+      "preview": "atlas-scarlet-preview.png",
+      "download": "atlas-scarlet.zip",
+      "type": "atlas",
+      "credit": "形象来自 senyo888/codex-pets 原创宠物（Scarlet），CC BY 4.0。来源：https://github.com/senyo888/codex-pets/tree/main/pets/scarlet",
+      "category": "原创",
+      "work": "senyo888/codex-pets 原创",
+      "vendor": "senyo888",
+      "tags": [
+        "守护者",
+        "绯红",
+        "果断"
+      ],
+      "license": "CC BY 4.0",
+      "author": "senyo888",
+      "spriteVersion": 2,
+      "recommended": 64
+    },
+    {
+      "id": "atlas-aetherwing",
+      "name": "以太之翼",
+      "englishName": "AetherWing",
+      "persona": "飞行守护哨兵",
+      "description": "金属铠甲与玻璃光学眼的飞行守护者，滑翔沉稳，含 16 方向环视。",
+      "version": "1.0.0",
+      "size": 2621982,
+      "preview": "atlas-aetherwing-preview.png",
+      "download": "atlas-aetherwing.zip",
+      "type": "atlas",
+      "credit": "形象来自 senyo888/codex-pets 原创宠物（AetherWing），CC BY 4.0。来源：https://github.com/senyo888/codex-pets/tree/main/pets/aetherwing",
+      "category": "原创",
+      "work": "senyo888/codex-pets 原创",
+      "vendor": "senyo888",
+      "tags": [
+        "守护者",
+        "飞行",
+        "铠甲"
+      ],
+      "license": "CC BY 4.0",
+      "author": "senyo888",
+      "spriteVersion": 2,
+      "recommended": 62
+    },
+    {
+      "id": "atlas-lulu",
+      "name": "Lulu 露露",
+      "englishName": "Lulu",
+      "persona": "黄橙圆润玩偶",
+      "description": "圆滚滚的黄橙色 3D 玩偶伙伴，开心地待机蹦跳。",
+      "version": "1.0.0",
+      "size": 1776196,
+      "preview": "atlas-lulu-preview.png",
+      "download": "atlas-lulu.zip",
+      "type": "atlas",
+      "credit": "形象来自 legeling/awesome-codex-pet 社区同人宠物（lulu--yogazz，作者 YoGazz），CC BY-NC 4.0 非商业使用；非官方同人作品，角色权利归各自权利方（YoGazz（作者原创）），与官方无关联、未获背书。来源：https://github.com/legeling/awesome-codex-pet/tree/main/pets/lulu--yogazz",
+      "category": "吉祥物",
+      "work": "原创吉祥物",
+      "vendor": "YoGazz（作者原创）",
+      "tags": [
+        "玩偶",
+        "圆润",
+        "治愈"
+      ],
+      "license": "CC BY-NC 4.0",
+      "author": "YoGazz",
+      "spriteVersion": 1,
+      "recommended": 60
+    },
+    {
+      "id": "atlas-pocket-santa",
+      "name": "口袋圣诞老人",
+      "englishName": "Pocket Santa",
+      "persona": "午夜快递员",
+      "description": "背着重重礼物袋的口袋圣诞老人，摇摇摆摆送礼物。",
+      "version": "1.0.0",
+      "size": 2372422,
+      "preview": "atlas-pocket-santa-preview.png",
+      "download": "atlas-pocket-santa.zip",
+      "type": "atlas",
+      "credit": "形象来自 senyo888/codex-pets 原创宠物（Pocket Santa），CC BY 4.0。来源：https://github.com/senyo888/codex-pets/tree/main/pets/pocket-santa",
+      "category": "原创",
+      "work": "senyo888/codex-pets 原创",
+      "vendor": "senyo888",
+      "tags": [
+        "圣诞",
+        "礼物",
+        "节日"
+      ],
+      "license": "CC BY 4.0",
+      "author": "senyo888",
+      "spriteVersion": 2,
+      "recommended": 58
+    },
+    {
+      "id": "atlas-liubao",
+      "name": "榴宝",
+      "englishName": "Liubao",
+      "persona": "原创小伙伴",
+      "description": "社区原创角色榴宝，含完整 v2 动作与 16 方向环视。",
+      "version": "1.0.0",
+      "size": 2425760,
+      "preview": "atlas-liubao-preview.png",
+      "download": "atlas-liubao.zip",
+      "type": "atlas",
+      "credit": "形象来自 legeling/awesome-codex-pet 社区同人宠物（liubao--killyer，作者 Shawnzhou），CC BY-NC 4.0 非商业使用；非官方同人作品，角色权利归各自权利方（Shawnzhou（作者原创）），与官方无关联、未获背书。来源：https://github.com/legeling/awesome-codex-pet/tree/main/pets/liubao--killyer",
+      "category": "原创",
+      "work": "原创角色",
+      "vendor": "Shawnzhou（作者原创）",
+      "tags": [
+        "原创",
+        "社区"
+      ],
+      "license": "CC BY-NC 4.0",
+      "author": "Shawnzhou",
+      "spriteVersion": 2,
+      "recommended": 55
+    },
+    {
+      "id": "atlas-aethercore",
+      "name": "以太核心",
+      "englishName": "AetherCore",
+      "persona": "治理引擎",
+      "description": "蓝宝石眼、光环引导的时钟核心伙伴，悬浮待机。",
+      "version": "1.0.0",
+      "size": 2828172,
+      "preview": "atlas-aethercore-preview.png",
+      "download": "atlas-aethercore.zip",
+      "type": "atlas",
+      "credit": "形象来自 senyo888/codex-pets 原创宠物（AetherCore），CC BY 4.0。来源：https://github.com/senyo888/codex-pets/tree/main/pets/aethercore",
+      "category": "原创",
+      "work": "senyo888/codex-pets 原创",
+      "vendor": "senyo888",
+      "tags": [
+        "核心",
+        "光环",
+        "机械"
+      ],
+      "license": "CC BY 4.0",
+      "author": "senyo888",
+      "spriteVersion": 2,
+      "recommended": 50
+    },
+    {
+      "id": "atlas-aethermite",
+      "name": "以太小匠",
+      "englishName": "AetherMite",
+      "persona": "维度小工匠",
+      "description": "青铜银壳、发光核心的维度生物机械小工匠。",
+      "version": "1.0.0",
+      "size": 3556469,
+      "preview": "atlas-aethermite-preview.png",
+      "download": "atlas-aethermite.zip",
+      "type": "atlas",
+      "credit": "形象来自 senyo888/codex-pets 原创宠物（AetherMite），CC BY 4.0。来源：https://github.com/senyo888/codex-pets/tree/main/pets/aethermite",
+      "category": "原创",
+      "work": "senyo888/codex-pets 原创",
+      "vendor": "senyo888",
+      "tags": [
+        "工匠",
+        "机械",
+        "核心"
+      ],
+      "license": "CC BY 4.0",
+      "author": "senyo888",
+      "spriteVersion": 2,
+      "recommended": 48
+    },
+    {
+      "id": "atlas-aetherbite",
+      "name": "以太咬咬",
+      "englishName": "Aetherbite",
+      "persona": "水晶翼工匠",
+      "description": "水晶翼与分层铠甲的生物机械工匠，动作灵动。",
+      "version": "1.0.0",
+      "size": 4040159,
+      "preview": "atlas-aetherbite-preview.png",
+      "download": "atlas-aetherbite.zip",
+      "type": "atlas",
+      "credit": "形象来自 senyo888/codex-pets 原创宠物（Aetherbite），CC BY 4.0。来源：https://github.com/senyo888/codex-pets/tree/main/pets/aetherbite",
+      "category": "原创",
+      "work": "senyo888/codex-pets 原创",
+      "vendor": "senyo888",
+      "tags": [
+        "工匠",
+        "水晶翼",
+        "机械"
+      ],
+      "license": "CC BY 4.0",
+      "author": "senyo888",
+      "spriteVersion": 2,
+      "recommended": 46
     }
   ]
 }

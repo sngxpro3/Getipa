@@ -8,7 +8,7 @@
 
 轻量版 IPA 商店客户端（iOS）：商店化浏览 GitHub Release 中带 IPA 的开源项目，支持本地下载，并可一键转入 LCSign 完成签名与安装。
 
-当前版本：**v1.3.6 (19)**。版本号在 Git tag、Xcode 工程（`MARKETING_VERSION`）、`Info.plist` 与 App 内「设置」页四处保持一致。
+当前版本：**v1.3.7 (20)**。版本号在 Git tag、Xcode 工程（`MARKETING_VERSION`）、`Info.plist` 与 App 内「设置」页四处保持一致。
 
 开发者：**公众号少年歌行pro**
 
@@ -106,6 +106,12 @@ Getipa 通过 `LSApplicationQueriesSchemes`（含 `loadcontroller`）检测 LCSi
 ## 更新日志
 
 > 维护约定：每个版本发布时在此逐项详细记录新增功能与优化（中文条目、写清用户可见的变化），便于转发与抄录；新版本条目加在最上方，历史条目不删改。
+
+### v1.3.7 (20)
+
+- **紧急修复桌宠遮挡点击（v1.3.6 重大 bug）**：v1.3.6 桌宠悬浮层用全屏 GeometryReader + .position 定位，宠物视图布局 frame 被撑满全屏、命中区随之覆盖所有 UI，导致其他按钮无法点击。v1.3.7 改为宠物视图自身只有宠物图大小、用 offset 定位，拖动/命中图层严格围绕桌宠图本身、不得扩大，层外点击穿透到下层页面。v1.3.6 Release 已撤下，请勿更新该版本，已更新用户请尽快升 v1.3.7。
+- **桌宠放大一倍**：iPhone 104pt → 208pt，iPad/iPhone Duo 内屏 132pt → 264pt；吸边留 40%、探头、钳位与避侧栏/TabBar/键盘参数按新尺寸适配。
+- 其余 v1.3.6 内容不变：桌宠五套形象自选下载、推送源注释换行、监控动态跳转、推荐/推送列表防缓存、镜像 ghproxy.net。
 
 ### v1.3.6 (19)
 

@@ -593,6 +593,9 @@ Getipa 的产品形态灵感参考 **Komi Store**（<https://github.com/komi-sto
 
 Getipa 的桌宠形象与机制参考、引用了以下开源项目，在此致谢。各形象素材的版权与授权归原作者所有，App 内每套形象均标注署名与授权，请按其授权条款使用。
 
+- [githubdulong/LCUpdateChecker](https://github.com/githubdulong/LCUpdateChecker)：LCUpdateChecker 二改项目，应用内悬浮桌宠的窗口穿透与交互机制灵感主要来自这个二改项目，重点致谢。
+
+
 - [legeling/awesome-codex-pet](https://github.com/legeling/awesome-codex-pet)：Codex Pets 形象合集，桌宠扩池形象的图集直连上游。
 - [senyo888/codex-pets](https://github.com/senyo888/codex-pets)：Bella、Calian 等图集形象来源（CC BY 4.0）。
 - [shenliuyu18/dafeiyu-pet](https://github.com/shenliuyu18/dafeiyu-pet)：AI 娘桌宠的动作与形象参考。
@@ -600,7 +603,7 @@ Getipa 的桌宠形象与机制参考、引用了以下开源项目，在此致�
 - [lokicorvus/crosspet](https://github.com/lokicorvus/crosspet)：AI 娘图集形象的跨平台整理来源。
 - [weit0529/gpt-pet](https://github.com/weit0529/gpt-pet)：GPT娘v1 形象来源（MIT）。
 - [rullerzhou-afk/clawd-on-desk](https://github.com/rullerzhou-afk/clawd-on-desk)：鲸鱼娘形象与动作素材来源（CC BY-NC-SA 4.0）。
-- **LCUpdateChecker 二改项目**（[少年歌行频道发布帖](https://t.me/sngxpost/264)，上游仓库 [githubdulong/LCUpdateChecker](https://github.com/githubdulong/LCUpdateChecker)）：应用内悬浮桌宠的窗口穿透与交互机制灵感主要来自这个二改项目，重点致谢。另参考 [dompling/LC-SS-widget-export](https://github.com/dompling/LC-SS-widget-export)（LCFloatingMenu）的贴边逻辑。
+- [dompling/LC-SS-widget-export](https://github.com/dompling/LC-SS-widget-export)（LCFloatingMenu）：另参考其贴边逻辑。
 
 ## ⚠️ 免责声明
 

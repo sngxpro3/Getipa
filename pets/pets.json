@@ -2,6 +2,19 @@
   "version": 1,
   "pets": [
     {
+      "id": "atlas-whalechan",
+      "name": "鲸鱼娘",
+      "persona": "蓝发鲸尾女仆",
+      "description": "摇着鲸尾的蓝发桌面伙伴，骑鲸横移、抱电脑忙碌、思考冒泡。由上游主题动画抽帧转图集。",
+      "version": "1.0.0",
+      "size": 614932,
+      "preview": "atlas-whalechan-preview.png",
+      "download": "atlas-whalechan.zip",
+      "type": "atlas",
+      "credit": "形象来自 rullerzhou-afk/clawd-on-desk 鲸鱼娘主题（鹿鹿制作，原始素材署名 ZipZipPipe、上善无形，上游 Neko3000/deepseek-whalechan），CC BY-NC-SA 4.0，非商业使用；抽帧缩放改编，相同协议发布",
+      "default": true
+    },
+    {
       "id": "atlas-bella",
       "name": "Bella",
       "persona": "水晶守护者",
@@ -26,16 +39,100 @@
       "credit": "形象来自 senyo888/codex-pets，CC BY 4.0"
     },
     {
-      "id": "atlas-whalechan",
-      "name": "鲸鱼娘",
-      "persona": "蓝发鲸尾女仆",
-      "description": "摇着鲸尾的蓝发桌面伙伴，骑鲸横移、抱电脑忙碌、思考冒泡。由上游主题动画抽帧转图集。",
+      "id": "atlas-gptv1",
+      "name": "GPT娘v1",
+      "persona": "白龙娘",
+      "description": "73帧透明图集原版动作，挥手跳跃思考齐全。",
       "version": "1.0.0",
-      "size": 614932,
-      "preview": "atlas-whalechan-preview.png",
-      "download": "atlas-whalechan.zip",
+      "size": 852414,
+      "preview": "atlas-gptv1-preview.png",
+      "download": "atlas-gptv1.zip",
       "type": "atlas",
-      "credit": "形象来自 rullerzhou-afk/clawd-on-desk 鲸鱼娘主题（鹿鹿制作，原始素材署名 ZipZipPipe、上善无形，上游 Neko3000/deepseek-whalechan），CC BY-NC-SA 4.0，非商业使用；抽帧缩放改编，相同协议发布"
+      "credit": "形象来自 weit0529/gpt-pet（角色参考 ZipZipPipe），MIT；经 shenliuyu18/dafeiyu-pet-assets 转码包引入"
+    },
+    {
+      "id": "atlas-gptv2",
+      "name": "GPT娘v2",
+      "persona": "白龙娘",
+      "description": "待机呼吸、奔跑、挥手、思考冒泡。",
+      "version": "1.0.0",
+      "size": 778770,
+      "preview": "atlas-gptv2-preview.png",
+      "download": "atlas-gptv2.zip",
+      "type": "atlas",
+      "credit": "动画来自 hunmer/aboutme-pets，基础立绘 lokicorvus/crosspet，CC BY-NC-SA 4.0 非商业署名相同共享；抽帧重排改编"
+    },
+    {
+      "id": "atlas-claude",
+      "name": "Claude娘",
+      "persona": "橙发书卷娘",
+      "description": "抱书待机、忙碌点按、思考冒泡。",
+      "version": "1.0.0",
+      "size": 644076,
+      "preview": "atlas-claude-preview.png",
+      "download": "atlas-claude.zip",
+      "type": "atlas",
+      "credit": "动画来自 hunmer/aboutme-pets，基础立绘 lokicorvus/crosspet，CC BY-NC-SA 4.0 非商业署名相同共享；抽帧重排改编"
+    },
+    {
+      "id": "atlas-gemini",
+      "name": "Gemini娘",
+      "persona": "紫发猫耳娘",
+      "description": "猫耳待机、开心跃动、忙碌点按。",
+      "version": "1.0.0",
+      "size": 725617,
+      "preview": "atlas-gemini-preview.png",
+      "download": "atlas-gemini.zip",
+      "type": "atlas",
+      "credit": "动画来自 hunmer/aboutme-pets，基础立绘 lokicorvus/crosspet，CC BY-NC-SA 4.0 非商业署名相同共享；抽帧重排改编"
+    },
+    {
+      "id": "atlas-glm",
+      "name": "GLM娘",
+      "persona": "黑发狐耳娘",
+      "description": "狐耳待机、挥手、深度思考。",
+      "version": "1.0.0",
+      "size": 772773,
+      "preview": "atlas-glm-preview.png",
+      "download": "atlas-glm.zip",
+      "type": "atlas",
+      "credit": "动画来自 hunmer/aboutme-pets，基础立绘 lokicorvus/crosspet，CC BY-NC-SA 4.0 非商业署名相同共享；抽帧重排改编"
+    },
+    {
+      "id": "atlas-grok",
+      "name": "Grok娘",
+      "persona": "金发双马尾",
+      "description": "双马尾待机、跃动、忙碌点按。",
+      "version": "1.0.0",
+      "size": 756552,
+      "preview": "atlas-grok-preview.png",
+      "download": "atlas-grok.zip",
+      "type": "atlas",
+      "credit": "动画来自 hunmer/aboutme-pets，基础立绘 lokicorvus/crosspet，CC BY-NC-SA 4.0 非商业署名相同共享；抽帧重排改编"
+    },
+    {
+      "id": "atlas-kimi",
+      "name": "Kimi娘",
+      "persona": "银发女仆",
+      "description": "银发待机、挥手、思考冒泡。",
+      "version": "1.0.0",
+      "size": 623139,
+      "preview": "atlas-kimi-preview.png",
+      "download": "atlas-kimi.zip",
+      "type": "atlas",
+      "credit": "动画来自 hunmer/aboutme-pets，基础立绘 lokicorvus/crosspet，CC BY-NC-SA 4.0 非商业署名相同共享；抽帧重排改编"
+    },
+    {
+      "id": "atlas-qwen",
+      "name": "Qwen娘",
+      "persona": "蓝发折扇娘",
+      "description": "蓝发待机、挥手、忙碌点按。",
+      "version": "1.0.0",
+      "size": 648732,
+      "preview": "atlas-qwen-preview.png",
+      "download": "atlas-qwen.zip",
+      "type": "atlas",
+      "credit": "动画来自 hunmer/aboutme-pets，基础立绘 lokicorvus/crosspet，CC BY-NC-SA 4.0 非商业署名相同共享；抽帧重排改编"
     }
   ]
 }

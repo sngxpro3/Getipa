@@ -157,15 +157,13 @@ struct CheckAllUpdatesIntent: AppIntent {
         // dialog 播报数量+名单供 Siri/手动运行（v1.4.7 恢复播报）；
         // 静默开时不给 dialog，自动化无感完成。
         let repos = updates.map(\.repoFullName).filter { RepoRefParser.parse($0) != nil }
-        if silent { return .result(value: repos) }
-        if updates.isEmpty {
-            return .result(value: repos,
-                           dialog: "暂无待更新项，监控项目全部已是最新。")
-        }
         let names = updates.map { "\($0.repoFullName) \($0.latestTag ?? "")" }
             .joined(separator: "、")
+        let text = updates.isEmpty
+            ? "暂无待更新项，监控项目全部已是最新。"
+            : "有 \(updates.count) 个待更新：\(names)。"
         return .result(value: repos,
-                       dialog: "有 \(updates.count) 个待更新：\(names)。")
+                       dialog: silent ? nil : IntentDialog("\(text)"))
     }
 }
 
@@ -251,8 +249,8 @@ struct RefreshUpdatesIntent: AppIntent {
         }()
         // 静默开（自动化默认）：无 dialog 无感完成，靠 App 通知回应；
         // 静默关（Siri/手动）：dialog 播报结果，事事有回应不需点击确认。
-        if silent { return .result(value: outcome.count) }
-        return .result(value: outcome.count, dialog: "\(outcome.text)")
+        return .result(value: outcome.count,
+                       dialog: silent ? nil : IntentDialog("\(outcome.text)"))
     }
 }
 

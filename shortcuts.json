@@ -9,6 +9,15 @@
       "icon": "bell.badge",
       "url": "https://www.icloud.com/shortcuts/30d1c826681c43ce8998a0e9a0b35a81",
       "order": 1
+    },
+    {
+      "id": "getipa-update-auto-download",
+      "name": "Getipa 更新自动下载",
+      "detail": "检查全部监控项目更新，有新版自动下载最新 IPA 到本地，并由 Getipa 自发通知点名提醒（带图标，不需点击确认）。用法：点卡片添加后，建议配合自动化定时运行——自动化→特定时间→每个整点建一条、关闭「运行前询问」，即可每小时自动检查并下载；改间隔增删整点即可。",
+      "category": "更新监控",
+      "icon": "arrow.down.circle",
+      "url": "https://www.icloud.com/shortcuts/08971004d170464193f2ed293266ab04",
+      "order": 2
     }
   ]
 }

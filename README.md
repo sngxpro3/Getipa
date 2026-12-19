@@ -600,7 +600,7 @@ Getipa 的桌宠形象与机制参考、引用了以下开源项目，在此致�
 - [lokicorvus/crosspet](https://github.com/lokicorvus/crosspet)：AI 娘图集形象的跨平台整理来源。
 - [weit0529/gpt-pet](https://github.com/weit0529/gpt-pet)：GPT娘v1 形象来源（MIT）。
 - [rullerzhou-afk/clawd-on-desk](https://github.com/rullerzhou-afk/clawd-on-desk)：鲸鱼娘形象与动作素材来源（CC BY-NC-SA 4.0）。
-- [githubdulong/LCUpdateChecker](https://github.com/githubdulong/LCUpdateChecker) / [dompling/LC-SS-widget-export](https://github.com/dompling/LC-SS-widget-export)（LCFloatingMenu）：应用内悬浮桌宠的窗口穿透与交互机制灵感参考。
+- **LCUpdateChecker 二改项目**（[少年歌行频道发布帖](https://t.me/sngxpost/264)，上游仓库 [githubdulong/LCUpdateChecker](https://github.com/githubdulong/LCUpdateChecker)）：应用内悬浮桌宠的窗口穿透与交互机制灵感主要来自这个二改项目，重点致谢。另参考 [dompling/LC-SS-widget-export](https://github.com/dompling/LC-SS-widget-export)（LCFloatingMenu）的贴边逻辑。
 
 ## ⚠️ 免责声明
 

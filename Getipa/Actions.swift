@@ -338,7 +338,7 @@ struct OpenProjectIntent: AppIntent {
             return .result(dialog: "仓库地址无法识别，请传 GitHub 仓库地址或 owner/repo。")
         }
         await ActionRouter.shared.openRepo(owner: ref.owner, repo: ref.repo)
-        if silent { return .result() }
+        if silent { return .result(dialog: nil) }
         if let message = ActionRouter.shared.message {
             return .result(dialog: "\(message)")
         }
@@ -382,7 +382,7 @@ struct DownloadLatestIntent: AppIntent {
                 return .result(dialog: "\(ref.fullName) 的最新 Release 没有 IPA 资产，未开始下载。")
             }
             DownloadManager.shared.startDownload(item: item, asset: asset)
-            if silent { return .result() }
+            if silent { return .result(dialog: nil) }
             return .result(dialog: "已开始下载 \(ref.fullName) 最新版 \(asset.name)，完成或失败都会通知你。")
         } catch {
             return .result(dialog: "下载 \(ref.fullName) 失败：\(error.localizedDescription)")
@@ -413,7 +413,7 @@ struct ToggleFavoriteIntent: AppIntent {
                                 : "已取消收藏 \(ref.fullName)。"
             if silent {
                 NotificationManager.notifyInfo(title: "收藏状态已更新", body: text, tab: 3)
-                return .result()
+                return .result(dialog: nil)
             }
             return .result(dialog: "\(text)")
         } catch {
@@ -434,7 +434,7 @@ struct TogglePetIntent: AppIntent {
         if enabled { PetManager.shared.showBubble("我回来啦～") }
         if silent {
             NotificationManager.notifyInfo(title: "桌宠开关", body: text, tab: 4)
-            return .result()
+            return .result(dialog: nil)
         }
         return .result(dialog: "\(text)")
     }

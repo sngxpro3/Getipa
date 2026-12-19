@@ -132,6 +132,15 @@ final class ActionRouter: ObservableObject {
 
 // MARK: - 快捷指令（App Intents，iOS 16+）
 
+/// 静默时 dialog 为 nil，系统不弹「完成」；非静默才提供 dialog。
+struct DialogValueResult<Value>: IntentResult, ReturnsValue, ProvidesDialog {
+    let value: Value
+    let dialog: IntentDialog?
+}
+struct DialogOnlyResult: IntentResult, ProvidesDialog {
+    let dialog: IntentDialog?
+}
+
 struct CheckAllUpdatesIntent: AppIntent {
     static var title: LocalizedStringResource = "读取待更新名单"
     static var description = IntentDescription("只读本地已知结果，返回待更新数量、名单与仓库地址列表（可遍历逐个自动下载），不联网。")
@@ -142,10 +151,10 @@ struct CheckAllUpdatesIntent: AppIntent {
         // 快捷指令可「重复」遍历逐个调用「下载项目最新 IPA」自动下载。
         let repos = updates.map(\.repoFullName).filter { RepoRefParser.parse($0) != nil }
         if updates.isEmpty {
-            return .result(value: repos, dialog: silent ? "" : "当前没有待更新项目。")
+            return DialogValueResult(value: repos, dialog: silent ? nil : "当前没有待更新项目。")
         }
         let names = updates.map { "\($0.repoFullName) \($0.latestTag ?? "")" }.joined(separator: "、")
-        return .result(value: repos, dialog: silent ? "" : "有 \(updates.count) 个项目待更新：\(names)")
+        return DialogValueResult(value: repos, dialog: silent ? nil : IntentDialog(stringLiteral: "有 \(updates.count) 个项目待更新：\(names)"))
     }
 }
 
@@ -180,10 +189,10 @@ struct RefreshUpdatesIntent: AppIntent {
             }
             return (updates.count, started)
         }()
-        if silent { return .result(value: result.0, dialog: "") }
+        if silent { return DialogValueResult(value: result.0, dialog: nil) }
         var text = result.0 > 0 ? "检查完成，有 \(result.0) 个项目待更新。" : "检查完成，全部已是最新。"
         if autoDownload && result.1 > 0 { text += "已自动开始下载 \(result.1) 个。" }
-        return .result(value: result.0, dialog: IntentDialog(stringLiteral: text))
+        return DialogValueResult(value: result.0, dialog: IntentDialog(stringLiteral: text))
     }
 }
 
@@ -256,7 +265,7 @@ struct OpenProjectIntent: AppIntent {
             return .result(dialog: "仓库地址无法识别。")
         }
         await ActionRouter.shared.openRepo(owner: ref.owner, repo: ref.repo)
-        return .result(dialog: silent ? "" : "已打开 \(ref.fullName)。")
+        return DialogOnlyResult(dialog: silent ? nil : IntentDialog(stringLiteral: "已打开 \(ref.fullName)。"))
     }
 }
 
@@ -291,7 +300,7 @@ struct DownloadLatestIntent: AppIntent {
             return .result(dialog: "\(repository.fullName) 的最新 Release 没有 IPA 资产。")
         }
         DownloadManager.shared.startDownload(item: item, asset: asset)
-        return .result(dialog: silent ? "" : "已开始下载 \(asset.name)，完成会通知你。")
+        return DialogOnlyResult(dialog: silent ? nil : IntentDialog(stringLiteral: "已开始下载 \(asset.name)，完成会通知你。"))
     }
 }
 
@@ -313,7 +322,7 @@ struct ToggleFavoriteIntent: AppIntent {
         }
         LibraryStore.shared.toggleFavorite(item: item)
         let favorite = LibraryStore.shared.isFavorite(owner: ref.owner, repo: ref.repo)
-        return .result(dialog: silent ? "" : (favorite ? "已收藏 \(repository.fullName)。" : "已取消收藏 \(repository.fullName)。"))
+        return DialogOnlyResult(dialog: silent ? nil : IntentDialog(stringLiteral: favorite ? "已收藏 \(repository.fullName)。" : "已取消收藏 \(repository.fullName)。"))
     }
 }
 
@@ -325,7 +334,7 @@ struct TogglePetIntent: AppIntent {
     @Parameter(title: "静默（不弹结果）", default: true) var silent: Bool
     func perform() async throws -> some IntentResult & ProvidesDialog {
         PetManager.shared.isEnabled = enabled
-        return .result(dialog: silent ? "" : (enabled ? "桌宠已开启。" : "桌宠已关闭。"))
+        return DialogOnlyResult(dialog: silent ? nil : IntentDialog(stringLiteral: enabled ? "桌宠已开启。" : "桌宠已关闭。"))
     }
 }
 

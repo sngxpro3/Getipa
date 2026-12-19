@@ -271,7 +271,7 @@ final class DownloadManager: NSObject, ObservableObject {
 
     nonisolated private func makeRequest(url: URL) -> URLRequest {
         var request = URLRequest(url: url)
-        request.setValue("Getipa/1.4.5 (iOS)", forHTTPHeaderField: "User-Agent")
+        request.setValue("Getipa/1.4.6 (iOS)", forHTTPHeaderField: "User-Agent")
         request.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
         request.cachePolicy = .reloadIgnoringLocalCacheData
         return request

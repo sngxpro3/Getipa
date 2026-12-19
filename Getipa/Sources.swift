@@ -757,7 +757,7 @@ enum SourceLink {
 // MARK: - 源服务（预览 / 刷新 / 指纹）
 
 enum SourceService {
-    private static let userAgent = "Getipa/1.4.5 (iOS)"
+    private static let userAgent = "Getipa/1.4.6 (iOS)"
     private static let maxResponseBytes = 5 * 1024 * 1024
     private static let maxWebApps = 50
     private static let headConcurrency = 4

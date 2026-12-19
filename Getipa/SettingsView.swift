@@ -33,7 +33,7 @@ struct SettingsView: View {
     @Environment(\.scenePhase) private var scenePhase
 
     static var versionText: String {
-        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.4.5"
+        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.4.6"
         let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "19"
         return "v\(version) (\(build))"
     }

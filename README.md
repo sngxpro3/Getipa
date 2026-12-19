@@ -8,7 +8,7 @@
 
 轻量版 IPA 商店客户端（iOS）：商店化浏览 GitHub Release 中带 IPA 的开源项目，支持本地下载，并可一键转入 LCSign 完成签名与安装。
 
-当前版本：**v1.4.5 (29)**。版本号在 Git tag、Xcode 工程（`MARKETING_VERSION`）、`Info.plist` 与 App 内「设置」页四处保持一致。
+当前版本：**v1.4.6 (30)**。版本号在 Git tag、Xcode 工程（`MARKETING_VERSION`）、`Info.plist` 与 App 内「设置」页四处保持一致。
 
 开发者：**公众号少年歌行pro**
 
@@ -106,6 +106,10 @@ Getipa 通过 `LSApplicationQueriesSchemes`（含 `loadcontroller`）检测 LCSi
 ## 更新日志
 
 > 维护约定：每个版本发布时在此逐项详细记录新增功能与优化（中文条目、写清用户可见的变化），便于转发与抄录；新版本条目加在最上方，历史条目不删改。
+
+### v1.4.6 (30)
+
+- 修复快捷指令静默仍弹「完成」：静默时动作返回无 dialog 结果，系统不再弹完成按钮，真正无感完成；非静默才显示结果。读取待更新名单、打开项目详情页、下载项目最新 IPA、收藏、桌宠开关等静默动作同查同修。
 
 ### v1.4.5 (29)
 

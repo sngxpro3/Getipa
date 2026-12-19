@@ -862,6 +862,17 @@ enum NotificationManager {
         UNUserNotificationCenter.current().add(request, withCompletionHandler: nil)
     }
 
+    static func notifyNoUpdates() {
+        let content = UNMutableNotificationContent()
+        content.title = "Getipa 更新检查"
+        content.body = "监控项目暂无新待更新项，全部已是最新。"
+        content.sound = .default
+        let request = UNNotificationRequest(
+            identifier: "no-updates-\(Date().timeIntervalSince1970)",
+            content: content, trigger: nil)
+        UNUserNotificationCenter.current().add(request, withCompletionHandler: nil)
+    }
+
     static func notifyUpdate(item: TrackedItem) {
         let content = UNMutableNotificationContent()
         content.title = "Getipa 发现更新"

@@ -564,3 +564,13 @@ struct ShortcutCenterView: View {
         }
     }
 }
+
+struct GetipaShortcuts: AppShortcutsProvider {
+    static var appShortcuts: [AppShortcut] {
+        AppShortcut(
+            intent: RefreshUpdatesIntent(),
+            phrases: ["Check updates in \(.applicationName)"],
+            shortTitle: "检查更新",
+            systemImageName: "arrow.triangle.2.circlepath")
+    }
+}

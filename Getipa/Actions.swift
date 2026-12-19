@@ -135,23 +135,55 @@ final class ActionRouter: ObservableObject {
 struct CheckAllUpdatesIntent: AppIntent {
     static var title: LocalizedStringResource = "读取待更新名单"
     static var description = IntentDescription("只读本地已知结果，返回待更新数量、名单与仓库地址列表（可遍历逐个自动下载），不联网。")
+    @Parameter(title: "静默（不弹结果）", default: false) var silent: Bool
     func perform() async throws -> some IntentResult & ProvidesDialog & ReturnsValue<[String]> {
         let updates = await MainActor.run { LibraryStore.shared.updatesAvailable }
         // 返回值：待更新项目的仓库地址列表（owner/repo），
         // 快捷指令可「重复」遍历逐个调用「下载项目最新 IPA」自动下载。
         let repos = updates.map(\.repoFullName).filter { RepoRefParser.parse($0) != nil }
-        if updates.isEmpty { return .result(value: repos, dialog: "当前没有待更新项目。") }
+        if updates.isEmpty {
+            return .result(value: repos, dialog: silent ? nil : "当前没有待更新项目。")
+        }
         let names = updates.map { "\($0.repoFullName) \($0.latestTag ?? "")" }.joined(separator: "、")
-        return .result(value: repos, dialog: "有 \(updates.count) 个项目待更新：\(names)")
+        return .result(value: repos, dialog: silent ? nil : "有 \(updates.count) 个项目待更新：\(names)")
     }
 }
 
 struct RefreshUpdatesIntent: AppIntent {
     static var title: LocalizedStringResource = "检查监控中所有项目更新情况"
-    static var description = IntentDescription("立即检查全部监控项目是否有新版。")
-    func perform() async throws -> some IntentResult & ProvidesDialog {
-        let count = await { @MainActor in await LibraryStore.shared.checkForUpdates() }()
-        return .result(dialog: count > 0 ? "检查完成，有 \(count) 个项目待更新。" : "检查完成，全部已是最新。")
+    static var description = IntentDescription("立即联网检查全部监控项目。默认静默无感完成：有更新由 Getipa 自己发带图标的通知点名（去重），快捷指令无需再拼通知，避免重复。")
+    @Parameter(title: "静默（不弹结果）", default: true) var silent: Bool
+    @Parameter(title: "有更新时 App 通知", default: true) var notifyApp: Bool
+    @Parameter(title: "自动下载更新", default: false) var autoDownload: Bool
+    static var parameterSummary: some ParameterSummary {
+        Summary("检查监控更新，静默 \(\.$silent)，App 通知 \(\.$notifyApp)，自动下载 \(\.$autoDownload)")
+    }
+    func perform() async throws -> some IntentResult & ProvidesDialog & ReturnsValue<Int> {
+        let result = await { @MainActor () async -> (Int, Int) in
+            // App 自发通知（带 logo、点名+版本号、仅新发现去重）；
+            // 快捷指令只负责触发，不再重复通知。
+            await LibraryStore.shared.checkForUpdates(notify: notifyApp, forceRefresh: true)
+            let updates = LibraryStore.shared.updatesAvailable
+            var started = 0
+            if autoDownload {
+                for item in updates where !item.isSourceItem {
+                    guard let ref = RepoRefParser.parse(item.repoFullName),
+                          let repository = try? await GitHubAPI.shared.repository(
+                            owner: ref.owner, repo: ref.repo),
+                          let storeItem = try? await GitHubAPI.shared.verifiedStoreItem(
+                            repo: repository,
+                            includePrerelease: AppSettings.shared.includePrerelease),
+                          let asset = storeItem.primaryAsset else { continue }
+                    DownloadManager.shared.startDownload(item: storeItem, asset: asset)
+                    started += 1
+                }
+            }
+            return (updates.count, started)
+        }()
+        if silent { return .result(value: result.0, dialog: nil) }
+        var text = result.0 > 0 ? "检查完成，有 \(result.0) 个项目待更新。" : "检查完成，全部已是最新。"
+        if autoDownload && result.1 > 0 { text += "已自动开始下载 \(result.1) 个。" }
+        return .result(value: result.0, dialog: IntentDialog(stringLiteral: text))
     }
 }
 
@@ -217,13 +249,14 @@ struct OpenProjectIntent: AppIntent {
     static var description = IntentDescription("传入 GitHub 仓库地址，打开项目详情。")
     static var openAppWhenRun = true
     @Parameter(title: "仓库地址") var repoURL: String
+    @Parameter(title: "静默（不弹结果）", default: true) var silent: Bool
     static var parameterSummary: some ParameterSummary { Summary("打开 \(\.$repoURL) 的详情") }
     func perform() async throws -> some IntentResult & ProvidesDialog {
         guard let ref = RepoRefParser.parse(repoURL) else {
             return .result(dialog: "仓库地址无法识别。")
         }
         await ActionRouter.shared.openRepo(owner: ref.owner, repo: ref.repo)
-        return .result(dialog: "已打开 \(ref.fullName)。")
+        return .result(dialog: silent ? nil : "已打开 \(ref.fullName)。")
     }
 }
 
@@ -245,6 +278,7 @@ struct DownloadLatestIntent: AppIntent {
     static var title: LocalizedStringResource = "下载项目最新 IPA"
     static var description = IntentDescription("传入 GitHub 仓库地址，后台下载最新版 IPA 到本地。")
     @Parameter(title: "仓库地址") var repoURL: String
+    @Parameter(title: "静默（不弹结果）", default: true) var silent: Bool
     static var parameterSummary: some ParameterSummary { Summary("下载 \(\.$repoURL) 的最新版 IPA") }
     func perform() async throws -> some IntentResult & ProvidesDialog {
         guard let ref = RepoRefParser.parse(repoURL) else {
@@ -257,7 +291,7 @@ struct DownloadLatestIntent: AppIntent {
             return .result(dialog: "\(repository.fullName) 的最新 Release 没有 IPA 资产。")
         }
         DownloadManager.shared.startDownload(item: item, asset: asset)
-        return .result(dialog: "已开始下载 \(asset.name)，完成会通知你。")
+        return .result(dialog: silent ? nil : "已开始下载 \(asset.name)，完成会通知你。")
     }
 }
 
@@ -266,6 +300,7 @@ struct ToggleFavoriteIntent: AppIntent {
     static var title: LocalizedStringResource = "收藏或取消收藏项目"
     static var description = IntentDescription("传入 GitHub 仓库地址，切换收藏状态。")
     @Parameter(title: "仓库地址") var repoURL: String
+    @Parameter(title: "静默（不弹结果）", default: true) var silent: Bool
     static var parameterSummary: some ParameterSummary { Summary("收藏或取消收藏 \(\.$repoURL)") }
     func perform() async throws -> some IntentResult & ProvidesDialog {
         guard let ref = RepoRefParser.parse(repoURL) else {
@@ -278,7 +313,7 @@ struct ToggleFavoriteIntent: AppIntent {
         }
         LibraryStore.shared.toggleFavorite(item: item)
         let favorite = LibraryStore.shared.isFavorite(owner: ref.owner, repo: ref.repo)
-        return .result(dialog: favorite ? "已收藏 \(repository.fullName)。" : "已取消收藏 \(repository.fullName)。")
+        return .result(dialog: silent ? nil : (favorite ? "已收藏 \(repository.fullName)。" : "已取消收藏 \(repository.fullName)。"))
     }
 }
 
@@ -287,9 +322,10 @@ struct TogglePetIntent: AppIntent {
     static var title: LocalizedStringResource = "桌宠开关"
     static var description = IntentDescription("开启或关闭 Getipa 桌宠。")
     @Parameter(title: "开启") var enabled: Bool
+    @Parameter(title: "静默（不弹结果）", default: true) var silent: Bool
     func perform() async throws -> some IntentResult & ProvidesDialog {
         PetManager.shared.isEnabled = enabled
-        return .result(dialog: enabled ? "桌宠已开启。" : "桌宠已关闭。")
+        return .result(dialog: silent ? nil : (enabled ? "桌宠已开启。" : "桌宠已关闭。"))
     }
 }
 
@@ -306,8 +342,8 @@ struct ActionsGuideView: View {
     }
 
     private let shortcutEntries: [Entry] = [
-        Entry(title: "读取待更新名单", detail: "只读本地已知结果，返回待更新数量、名单与仓库地址列表；接「重复」遍历可逐个自动下载。", example: nil),
-        Entry(title: "检查监控中所有项目更新情况", detail: "立即联网检查全部监控项目是否有新版。", example: nil),
+        Entry(title: "读取待更新名单", detail: "只读本地已知结果，返回待更新数量、名单与仓库地址列表；可开静默不弹结果。通知优先由 App 发出，快捷指令通知仅作兜底，避免重复。", example: nil),
+        Entry(title: "检查监控中所有项目更新情况", detail: "一步触发无感完成：默认静默不弹结果，有更新由 Getipa 自己发带图标通知点名+版本号（去重不重复）；可开「自动下载更新」逐个下载最新 IPA。拼法：快捷指令里只放这一个动作，定时自动化触发即可，无需再拼如果/通知。", example: nil),
         Entry(title: "查单个项目新版", detail: "传 GitHub 仓库地址，返回有无新版、最新版本与日期。", example: "sngxpro3/Getipa"),
         Entry(title: "打开 Getipa 指定页面", detail: "页面参数：recommended 推荐 / hot 热门 / sources 软件源 / updates 更新 / search 搜索 / downloads 已下载 / settings 设置。", example: "recommended"),
         Entry(title: "搜索 GitHub 项目", detail: "传关键词打开外部搜索结果。", example: "文件管理"),

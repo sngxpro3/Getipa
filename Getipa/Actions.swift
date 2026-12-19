@@ -307,23 +307,23 @@ struct ActionsGuideView: View {
     private let shortcutEntries: [Entry] = [
         Entry(title: "查全部更新", detail: "返回待更新数量与名单，可接自动化定时播报。", example: nil),
         Entry(title: "检查全部更新", detail: "立即检查全部监控项目。", example: nil),
-        Entry(title: "查特定项目更新", detail: "传 GitHub 仓库地址，返回有无新版、最新版本与日期。", example: "LinkPass888/Fila"),
+        Entry(title: "查特定项目更新", detail: "传 GitHub 仓库地址，返回有无新版、最新版本与日期。", example: "sngxpro3/Getipa"),
         Entry(title: "打开 Getipa 页面", detail: "页面参数：recommended 推荐 / hot 热门 / sources 软件源 / updates 更新 / search 搜索 / downloads 已下载 / settings 设置。", example: "recommended"),
         Entry(title: "搜索项目", detail: "传关键词打开外部搜索结果。", example: "文件管理"),
-        Entry(title: "打开项目详情", detail: "传 GitHub 仓库地址直达详情。", example: "https://github.com/LinkPass888/Fila"),
+        Entry(title: "打开项目详情", detail: "传 GitHub 仓库地址直达详情。", example: "https://github.com/sngxpro3/Getipa"),
         Entry(title: "添加软件源", detail: "传源地址，打开 Getipa 经确认后添加。", example: "https://kb01111.github.io/Sideload-Sources/source.json"),
-        Entry(title: "下载项目最新版", detail: "传仓库地址，后台下载最新版 IPA。", example: "LinkPass888/Fila"),
-        Entry(title: "收藏或取消收藏项目", detail: "传仓库地址切换收藏。", example: "LinkPass888/Fila"),
+        Entry(title: "下载项目最新版", detail: "传仓库地址，后台下载最新版 IPA。", example: "sngxpro3/Getipa"),
+        Entry(title: "收藏或取消收藏项目", detail: "传仓库地址切换收藏。", example: "sngxpro3/Getipa"),
         Entry(title: "桌宠开关", detail: "开启或关闭桌宠。", example: nil),
     ]
 
     private let schemeEntries: [Entry] = [
         Entry(title: "打开页面", detail: "tab 可选 store / recommended / hot / sources / search / downloads / updates / settings。", example: "getipa://open?tab=recommended"),
         Entry(title: "直达更新页", detail: "打开更新监控页。", example: "getipa://updates"),
-        Entry(title: "搜索", detail: "q 为关键词。", example: "getipa://search?q=Fila"),
-        Entry(title: "打开项目详情", detail: "url 为 GitHub 仓库地址（需 URL 编码）。", example: "getipa://repo?url=https%3A%2F%2Fgithub.com%2FLinkPass888%2FFila"),
+        Entry(title: "搜索", detail: "q 为关键词。", example: "getipa://search?q=Getipa"),
+        Entry(title: "打开项目详情", detail: "url 为 GitHub 仓库地址（需 URL 编码）。", example: "getipa://repo?url=https%3A%2F%2Fgithub.com%2Fsngxpro3%2FGetipa"),
         Entry(title: "添加软件源", detail: "url 为源地址，弹出信任确认后才添加。", example: "getipa://addsource?url=https%3A%2F%2Fkb01111.github.io%2FSideload-Sources%2Fsource.json"),
-        Entry(title: "下载 IPA", detail: "url 为 IPA 直链、name 为文件名，弹出确认后才下载。", example: "getipa://download?url=https%3A%2F%2Fexample.com%2Fapp.ipa&name=app.ipa"),
+        Entry(title: "下载 IPA", detail: "url 为 IPA 直链、name 为文件名，弹出确认后才下载。", example: "getipa://download?url=https%3A%2F%2Fgithub.com%2Fsngxpro3%2FGetipa%2Freleases%2Flatest%2Fdownload%2FGetipa-unsigned.ipa&name=Getipa-unsigned.ipa"),
     ]
 
     var body: some View {
@@ -350,7 +350,9 @@ struct ActionsGuideView: View {
             Text(entry.detail).font(.caption).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             if let example = entry.example {
-                Button {
+                HStack(spacing: 4) {
+                    Text("示例：").font(.caption).foregroundStyle(.secondary)
+                    Button {
                     UIPasteboard.general.string = example
                     copied = example
                 } label: {
@@ -361,8 +363,9 @@ struct ActionsGuideView: View {
                             .font(.caption2)
                     }
                 }
-                .buttonStyle(.plain)
-                .foregroundStyle(.blue)
+                    .buttonStyle(.plain)
+                    .foregroundStyle(.blue)
+                }
             }
         }
         .padding(.vertical, 2)

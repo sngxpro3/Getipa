@@ -225,6 +225,35 @@ final class GetipaTests: XCTestCase {
         XCTAssertEqual(FeaturedCardStyle.resolve(styleField: "unknown", index: 2).name, "emerald")
     }
 
+    // MARK: - 自定义源自动刷新节流
+
+    func testSourceAutoRefreshStaleness() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        // 从未刷新且从未尝试 → 过期，进页自动拉。
+        XCTAssertTrue(SourceStore.isStaleForAutoRefresh(
+            lastRefreshedAt: nil, lastAttemptAt: nil, now: now))
+        // 15 分钟内刚刷过 → 不重复拉。
+        XCTAssertFalse(SourceStore.isStaleForAutoRefresh(
+            lastRefreshedAt: now.addingTimeInterval(-14 * 60),
+            lastAttemptAt: nil, now: now))
+        // 恰好满 15 分钟 → 过期。
+        XCTAssertTrue(SourceStore.isStaleForAutoRefresh(
+            lastRefreshedAt: now.addingTimeInterval(-15 * 60),
+            lastAttemptAt: nil, now: now))
+        // 上次失败尝试在间隔内（成功时间更旧）→ 靠尝试时间节流，不连环重试坏源。
+        XCTAssertFalse(SourceStore.isStaleForAutoRefresh(
+            lastRefreshedAt: now.addingTimeInterval(-3600),
+            lastAttemptAt: now.addingTimeInterval(-60), now: now))
+        // 失败尝试也已过期 → 允许再试。
+        XCTAssertTrue(SourceStore.isStaleForAutoRefresh(
+            lastRefreshedAt: nil,
+            lastAttemptAt: now.addingTimeInterval(-16 * 60), now: now))
+        // 时钟偏差（刷新时间在未来）→ 不触发。
+        XCTAssertFalse(SourceStore.isStaleForAutoRefresh(
+            lastRefreshedAt: now.addingTimeInterval(3600),
+            lastAttemptAt: nil, now: now))
+    }
+
     func testFeaturedSourceIconAndStyleDecode() throws {
         let json = """
         {"name":"Laincat 工具箱","url":"https://example.com/apps.json",

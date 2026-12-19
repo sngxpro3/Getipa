@@ -757,7 +757,7 @@ enum SourceLink {
 // MARK: - 源服务（预览 / 刷新 / 指纹）
 
 enum SourceService {
-    private static let userAgent = "Getipa/1.5.1 (iOS)"
+    private static let userAgent = "Getipa/1.5.2 (iOS)"
     private static let maxResponseBytes = 5 * 1024 * 1024
     private static let maxWebApps = 50
     private static let headConcurrency = 4
@@ -1623,7 +1623,35 @@ private extension SourceService {
 final class SourceStore: ObservableObject {
     static let shared = SourceStore()
 
+    /// 自动刷新节流：上次成功刷新（或上次尝试）在此间隔内，
+    /// 进列表 / 进详情都不重复拉取；手动下拉 / 点刷新不受此限。
+    /// 与 GitHub release 缓存 TTL（15 分钟）保持一致。
+    nonisolated static let autoRefreshInterval: TimeInterval = 15 * 60
+
     @Published private(set) var sources: [SoftwareSource] = []
+    /// 正在刷新的源 id（自动 / 手动统一登记，列表与详情共用转圈状态，
+    /// 也用于同一源并发刷新去重）。
+    @Published private(set) var refreshingIDs: Set<String> = []
+    /// 最近一次刷新尝试时间（内存态）：失败时 lastRefreshedAt 不更新，
+    /// 靠它节流，避免进一次页面就重试一次坏源；重启后允许再试一次。
+    private var lastAttemptAt: [String: Date] = [:]
+    /// 列表自动刷新整批进行中标记，防 onAppear / 切段重复触发并发整批。
+    private var isAutoRefreshingBatch = false
+
+    /// 是否已过期到需要自动刷新（纯函数，便于单测）。
+    /// 从未刷新且从未尝试视为过期；未来时间（时钟偏差）不触发。
+    nonisolated static func isStaleForAutoRefresh(
+        lastRefreshedAt: Date?,
+        lastAttemptAt: Date?,
+        now: Date = Date(),
+        interval: TimeInterval = autoRefreshInterval
+    ) -> Bool {
+        let reference = [lastRefreshedAt, lastAttemptAt]
+            .compactMap { $0 }
+            .max()
+        guard let reference else { return true }
+        return now.timeIntervalSince(reference) >= interval
+    }
 
     private init() {
         sources = Self.load()
@@ -1673,34 +1701,68 @@ final class SourceStore: ObservableObject {
     }
 
     /// 刷新单个源；失败保留缓存 apps，仅写 lastError 并落盘。
+    /// 同一源已在刷新中时直接返回（自动 / 手动并发去重）。
     func refresh(_ source: SoftwareSource) async {
+        guard !refreshingIDs.contains(source.id) else { return }
+        refreshingIDs.insert(source.id)
+        lastAttemptAt[source.id] = Date()
+        defer { refreshingIDs.remove(source.id) }
         let current = sources.first { $0.id == source.id } ?? source
         do {
-            let updated = try await SourceService.refreshed(current)
-            if let index = sources.firstIndex(where: { $0.id == updated.id }) {
-                sources[index] = updated
-            } else {
-                sources.append(updated)
-            }
+            var updated = try await SourceService.refreshed(current)
+            // 刷新期间被删除则丢弃结果，不把已删源写回；
+            // 期间改的启用 / 镜像开关以最新本地值为准，不被旧快照覆盖。
+            guard let index = sources.firstIndex(where: { $0.id == updated.id })
+            else { return }
+            updated.isEnabled = sources[index].isEnabled
+            updated.useMirror = sources[index].useMirror
+            sources[index] = updated
         } catch {
-            var failed = current
-            failed.lastError = (error as? LocalizedError)?.errorDescription
+            guard let index = sources.firstIndex(where: { $0.id == current.id })
+            else { return }
+            sources[index].lastError = (error as? LocalizedError)?.errorDescription
                 ?? error.localizedDescription
-            if let index = sources.firstIndex(where: { $0.id == failed.id }) {
-                sources[index] = failed
-            } else {
-                sources.append(failed)
-            }
         }
         persist()
     }
 
-    /// 顺序刷新全部启用源。
+    /// 顺序刷新全部启用源（手动下拉专用，不受自动节流限制）。
     func refreshAllEnabled() async {
         let enabled = sources.filter { $0.isEnabled }
         for source in enabled {
             await refresh(source)
         }
+    }
+
+    /// 进自定义源列表时自动刷新：只刷已启用且已过期的源，
+    /// 顺序执行避免并发打源站；未过期 / 停用源不发请求。
+    func autoRefreshStaleEnabled() async {
+        guard !isAutoRefreshingBatch else { return }
+        isAutoRefreshingBatch = true
+        defer { isAutoRefreshingBatch = false }
+        let stale = sources.filter { source in
+            source.isEnabled
+                && !refreshingIDs.contains(source.id)
+                && Self.isStaleForAutoRefresh(
+                    lastRefreshedAt: source.lastRefreshedAt,
+                    lastAttemptAt: lastAttemptAt[source.id])
+        }
+        for source in stale {
+            await refresh(source)
+        }
+    }
+
+    /// 进源详情时自动刷新单个源：用户已明确打开该源，
+    /// 停用源也刷（停用只停监控，不挡浏览时更新）；
+    /// 未添加的临时快照不在 store 里，调用方不要走这里。
+    func autoRefreshIfStale(_ source: SoftwareSource) async {
+        guard let current = sources.first(where: { $0.id == source.id }),
+              !refreshingIDs.contains(current.id),
+              Self.isStaleForAutoRefresh(
+                lastRefreshedAt: current.lastRefreshedAt,
+                lastAttemptAt: lastAttemptAt[current.id])
+        else { return }
+        await refresh(current)
     }
 
     func exportSources() -> [SoftwareSource] {

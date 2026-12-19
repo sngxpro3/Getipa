@@ -1,6 +1,7 @@
 import SwiftUI
 import UIKit
 import ImageIO
+import CryptoKit
 
 // MARK: - 桌宠（v1.3.10 窗口层穿透修复）
 // 素材不内置 IPA：远程清单 pets.json + preview 免下载预览，
@@ -141,6 +142,15 @@ final class PetManager: ObservableObject {
 
     nonisolated static func directory(for id: String) -> URL {
         petsDirectory.appendingPathComponent(id, isDirectory: true)
+    }
+
+    /// 已下载且版本与清单一致时，预览直接用本地素材包里的 preview.png，
+    /// 零联网；版本不一致（有更新）返回 nil，走远程预览看新版形象。
+    func localPreviewURL(for entry: PetManifestEntry) -> URL? {
+        guard installedVersions[entry.id] == entry.version else { return nil }
+        let url = Self.directory(for: entry.id)
+            .appendingPathComponent("preview.png")
+        return FileManager.default.fileExists(atPath: url.path) ? url : nil
     }
 
     func installedSize(_ id: String) -> Int64 {
@@ -1219,6 +1229,7 @@ struct PetSettingsView: View {
                                 petCard(entry)
                             }
                             .buttonStyle(.plain)
+                            .onAppear { prefetchAdjacent(of: entry) }
                         }
                     }
                 }
@@ -1298,7 +1309,8 @@ struct PetSettingsView: View {
         let installed = pet.installedVersions[entry.id] != nil
         let isCurrent = pet.selectedID == entry.id && pet.isEnabled
         VStack(alignment: .leading, spacing: 6) {
-            PetPreviewImage(urlString: entry.previewURL, cropCell: entry.isDirect)
+            PetPreviewImage(entry: entry,
+                            localPreviewURL: pet.localPreviewURL(for: entry))
                 .frame(height: 110)
                 .frame(maxWidth: .infinity)
             HStack(spacing: 6) {
@@ -1328,6 +1340,23 @@ struct PetSettingsView: View {
         await pet.loadManifest()
         isLoading = false
     }
+
+    /// 懒加载预取相邻（v1.5.2）：卡片出现时低优先级预取其后 8 只、
+    /// 前 2 只的预览进缓存，滑动时大概率已就绪；已缓存/在途的自动跳过，
+    /// 预取不抢可见卡片的带宽（见 PetPreviewLoader 优先级闸门）。
+    private func prefetchAdjacent(of entry: PetManifestEntry) {
+        let list = filtered
+        guard let index = list.firstIndex(where: { $0.id == entry.id })
+        else { return }
+        let lower = max(0, index - 2)
+        let upper = min(list.count, index + 9)
+        guard lower < upper else { return }
+        let neighbors = Array(list[lower..<upper])
+            .filter { $0.id != entry.id }
+        PetPreviewLoader.shared.prefetch(items: neighbors.map {
+            (entry: $0, localPreviewURL: pet.localPreviewURL(for: $0))
+        })
+    }
 }
 
 /// 桌宠详情：大预览、动作预览（已下载）、署名授权、下载/启用/删除。
@@ -1340,7 +1369,8 @@ private struct PetDetailView: View {
         let isCurrent = pet.selectedID == entry.id && pet.isEnabled
         List {
             Section {
-                PetPreviewImage(urlString: entry.previewURL, cropCell: entry.isDirect)
+                PetPreviewImage(entry: entry,
+                                localPreviewURL: pet.localPreviewURL(for: entry))
                     .frame(height: 220)
                     .frame(maxWidth: .infinity)
                 if let persona = entry.persona {
@@ -1426,11 +1456,341 @@ private struct PetDetailView: View {
     }
 }
 
-/// 预览图：远程清单免下载获取，走展示加速镜像 + URLCache 缓存。
+// MARK: - 预览图加载（v1.5.2 镜像竞速 + 本地缓存 + 懒预取）
+// 旧实现：单镜像顺序试（自定义/内置第一条 → 直连），只靠 URLCache，
+// 直连条目每张卡都要拉整张图集（约 2MB）裁首格，商店滑动明显卡顿。
+// 新实现四层：
+// 1. 本地素材包 preview.png（已下载且版本一致时零联网）；
+// 2. 内存缓存 NSCache + 磁盘缓存（Application Support/pet-preview-cache，
+//    上限 80MB 按最旧淘汰；直连条目只存裁好的首格 PNG，不存整张图集）；
+// 3. 镜像前缀竞速：自定义前缀 + 3 条内置镜像 + 直连错峰 300ms 依次
+//    加入竞速，先成功者胜出并取消其余（错峰避免每张图同时对全部
+//    镜像开连接、打爆镜像站单 IP 并发限制）；
+// 4. 并发闸门：同时最多 8 个预览请求，可见卡片优先于相邻预取；
+//    同一预览在途请求去重，列表滚动重复出现不重复下载。
+
+private enum PetPreviewPriority {
+    case visible
+    case prefetch
+}
+
+/// 预览请求并发闸门：限总并发，可见请求插队到预取前面。
+private actor PetPreviewFetchGate {
+    private let limit: Int
+    private var active = 0
+    private var waiters: [(priority: PetPreviewPriority,
+                           continuation: CheckedContinuation<Void, Never>)] = []
+
+    init(limit: Int) {
+        self.limit = limit
+    }
+
+    func acquire(_ priority: PetPreviewPriority) async {
+        if active < limit, waiters.isEmpty {
+            active += 1
+            return
+        }
+        await withCheckedContinuation { continuation in
+            waiters.append((priority: priority, continuation: continuation))
+        }
+    }
+
+    func release() {
+        // 名额直接转给等待者（可见优先），active 不变；
+        // 无人等待才真正释放。
+        if let index = waiters.firstIndex(where: { $0.priority == .visible })
+            ?? waiters.indices.first {
+            waiters.remove(at: index).continuation.resume()
+        } else {
+            active = max(0, active - 1)
+        }
+    }
+}
+
+private final class PetPreviewLoader {
+    static let shared = PetPreviewLoader()
+
+    private let gate = PetPreviewFetchGate(limit: 8)
+    private let memory = NSCache<NSString, UIImage>()
+    private let lock = NSLock()
+    private var inFlight: [String: Task<UIImage?, Never>] = [:]
+    private var prefetchPending: [(entry: PetManifestEntry,
+                                   localPreviewURL: URL?)] = []
+    private var prefetchActive = 0
+
+    private init() {
+        memory.countLimit = 160
+        memory.totalCostLimit = 48 * 1024 * 1024
+    }
+
+    /// 取预览图：内存 → 本地素材包 → 磁盘缓存 → 镜像竞速联网。
+    /// 同一预览并发调用只发一份请求，其余等同一结果。
+    func image(entry: PetManifestEntry, localPreviewURL: URL?,
+               priority: PetPreviewPriority = .visible) async -> UIImage? {
+        let key = Self.cacheKey(for: entry)
+        if let cached = memory.object(forKey: key as NSString) {
+            return cached
+        }
+        lock.lock()
+        if let existing = inFlight[key] {
+            lock.unlock()
+            return await existing.value
+        }
+        let task = Task<UIImage?, Never> { [weak self] in
+            guard let self else { return nil }
+            return await self.loadUncached(entry: entry,
+                                           localPreviewURL: localPreviewURL,
+                                           key: key, priority: priority)
+        }
+        inFlight[key] = task
+        lock.unlock()
+        let result = await task.value
+        lock.lock()
+        inFlight[key] = nil
+        lock.unlock()
+        return result
+    }
+
+    /// 相邻预取：低优先级排队，最多 2 只同时预取；
+    /// 已缓存/在途/已排队的跳过，快速滑动时只保留最近 24 只待预取。
+    func prefetch(items: [(entry: PetManifestEntry, localPreviewURL: URL?)]) {
+        lock.lock()
+        for item in items {
+            let key = Self.cacheKey(for: item.entry)
+            if memory.object(forKey: key as NSString) != nil { continue }
+            if inFlight[key] != nil { continue }
+            if prefetchPending.contains(where: { $0.entry.id == item.entry.id }) {
+                continue
+            }
+            prefetchPending.append(item)
+        }
+        if prefetchPending.count > 24 {
+            prefetchPending.removeFirst(prefetchPending.count - 24)
+        }
+        lock.unlock()
+        pumpPrefetch()
+    }
+
+    private func pumpPrefetch() {
+        while true {
+            lock.lock()
+            guard prefetchActive < 2, !prefetchPending.isEmpty else {
+                lock.unlock()
+                return
+            }
+            let item = prefetchPending.removeFirst()
+            prefetchActive += 1
+            lock.unlock()
+            Task(priority: .utility) { [weak self] in
+                guard let self else { return }
+                _ = await self.image(entry: item.entry,
+                                     localPreviewURL: item.localPreviewURL,
+                                     priority: .prefetch)
+                self.lock.lock()
+                self.prefetchActive -= 1
+                self.lock.unlock()
+                self.pumpPrefetch()
+            }
+        }
+    }
+
+    private func loadUncached(entry: PetManifestEntry,
+                              localPreviewURL: URL?, key: String,
+                              priority: PetPreviewPriority) async -> UIImage? {
+        if let localPreviewURL,
+           let data = try? Data(contentsOf: localPreviewURL),
+           let image = UIImage(data: data) {
+            store(image, key: key)
+            return image
+        }
+        if let data = await Self.readDiskCache(key: key),
+           let image = UIImage(data: data) {
+            store(image, key: key)
+            return image
+        }
+        guard let data = await race(entry: entry, priority: priority),
+              let image = UIImage(data: data) else {
+            return nil
+        }
+        store(image, key: key)
+        Task.detached(priority: .utility) {
+            Self.writeDiskCache(data: data, key: key)
+        }
+        return image
+    }
+
+    private func store(_ image: UIImage, key: String) {
+        let pixels = image.size.width * image.size.height
+            * image.scale * image.scale
+        memory.setObject(image, forKey: key as NSString,
+                         cost: max(Int(pixels * 4), 1))
+    }
+
+    /// 镜像竞速：候选依次错峰加入，先拿到有效图片者胜出、取消其余。
+    /// 返回可直接缓存的数据（直连条目已裁成首格 PNG）。
+    private func race(entry: PetManifestEntry,
+                      priority: PetPreviewPriority) async -> Data? {
+        let candidates = Self.candidates(for: entry.previewURL)
+        let cropCell = entry.isDirect
+        return await withTaskGroup(of: Data?.self, returning: Data?.self) { group in
+            for (index, candidate) in candidates.enumerated() {
+                group.addTask { [weak self] in
+                    guard let self else { return nil }
+                    if index > 0 {
+                        try? await Task.sleep(
+                            nanoseconds: UInt64(index) * 300_000_000)
+                        if Task.isCancelled { return nil }
+                    }
+                    return await self.fetch(candidate: candidate,
+                                            cropCell: cropCell,
+                                            priority: priority)
+                }
+            }
+            for await result in group {
+                if let result {
+                    group.cancelAll()
+                    return result
+                }
+            }
+            return nil
+        }
+    }
+
+    private func fetch(candidate: String, cropCell: Bool,
+                       priority: PetPreviewPriority) async -> Data? {
+        await gate.acquire(priority)
+        let result = await fetchGated(candidate: candidate, cropCell: cropCell)
+        await gate.release()
+        return result
+    }
+
+    private func fetchGated(candidate: String, cropCell: Bool) async -> Data? {
+        if Task.isCancelled { return nil }
+        guard let url = URL(string: candidate) else { return nil }
+        var request = URLRequest(url: url)
+        request.timeoutInterval = 15
+        // 自有内存/磁盘缓存负责复用，不再叠 URLCache，避免双份占用。
+        request.cachePolicy = .reloadIgnoringLocalCacheData
+        request.setValue("Getipa (iOS)", forHTTPHeaderField: "User-Agent")
+        guard let (data, response) = try? await URLSession.shared
+                .data(for: request),
+              let http = response as? HTTPURLResponse,
+              http.statusCode == 200,
+              !data.isEmpty, data.count <= 16 * 1024 * 1024,
+              let image = UIImage(data: data) else {
+            return nil
+        }
+        // 直连条目预览源是整张图集，只显示/缓存 idle 首格
+        // （192×208 / 1536 宽）；尺寸不符时原样返回整图兜底。
+        if cropCell, let cg = image.cgImage, cg.width == 1536,
+           let cell = cg.cropping(to: CGRect(x: 0, y: 0,
+                                             width: 192, height: 208)),
+           let png = UIImage(cgImage: cell).pngData() {
+            return png
+        }
+        return data
+    }
+
+    /// 竞速候选：自定义镜像前缀（如填了）+ 内置镜像前缀 + 直连兜底；
+    /// 展示加速关闭或非 GitHub 链接时只有原地址（与 DisplayMirror 口径一致）。
+    private static func candidates(for urlString: String) -> [String] {
+        guard DisplayMirror.isEnabled,
+              DisplayMirror.isGitHubDisplayHost(urlString) else {
+            return [urlString]
+        }
+        var prefixes: [String] = []
+        let custom = (UserDefaults.standard.string(forKey: "mirrorPrefix") ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        if !custom.isEmpty { prefixes.append(custom) }
+        for prefix in MirrorExamples.prefixes where !prefixes.contains(prefix) {
+            prefixes.append(prefix)
+        }
+        var result: [String] = []
+        for prefix in prefixes {
+            let mirrored = MirrorApplier.apply(prefix: prefix, enabled: true,
+                                               to: urlString)
+            if mirrored != urlString, !result.contains(mirrored) {
+                result.append(mirrored)
+            }
+        }
+        result.append(urlString)
+        return result
+    }
+
+    /// 缓存键含形象版本：清单更新版本后自动换键，不会一直显示旧预览。
+    private static func cacheKey(for entry: PetManifestEntry) -> String {
+        let raw = "\(entry.id)|\(entry.version)|\(entry.previewURL)|\(entry.isDirect)"
+        return SHA256.hash(data: Data(raw.utf8))
+            .map { String(format: "%02x", $0) }
+            .joined()
+    }
+
+    // MARK: 磁盘缓存
+
+    private static var diskCacheDirectory: URL {
+        let base = FileManager.default.urls(
+            for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        return base.appendingPathComponent("pet-preview-cache",
+                                           isDirectory: true)
+    }
+
+    private static func readDiskCache(key: String) async -> Data? {
+        await Task.detached(priority: .utility) {
+            let url = diskCacheDirectory.appendingPathComponent(key + ".img")
+            // 30 天有效期：上游换图但清单版本没变时到期自愈，
+            // 过期按未命中走竞速重新拉取并覆盖。
+            if let modified = (try? url.resourceValues(
+                    forKeys: [.contentModificationDateKey]))?
+                    .contentModificationDate,
+               Date().timeIntervalSince(modified) > 30 * 24 * 3600 {
+                return nil
+            }
+            return try? Data(contentsOf: url)
+        }.value
+    }
+
+    private static func writeDiskCache(data: Data, key: String) {
+        let fm = FileManager.default
+        let dir = diskCacheDirectory
+        try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        try? data.write(to: dir.appendingPathComponent(key + ".img"),
+                        options: [.atomic])
+        pruneDiskCache()
+    }
+
+    /// 磁盘缓存上限 80MB，超限按修改时间删最旧的到 64MB 以下。
+    private static func pruneDiskCache() {
+        let fm = FileManager.default
+        guard let files = try? fm.contentsOfDirectory(
+            at: diskCacheDirectory,
+            includingPropertiesForKeys: [.fileSizeKey,
+                                         .contentModificationDateKey])
+        else { return }
+        var entries: [(url: URL, size: Int64, date: Date)] = []
+        var total: Int64 = 0
+        for url in files {
+            let values = try? url.resourceValues(
+                forKeys: [.fileSizeKey, .contentModificationDateKey])
+            let size = Int64(values?.fileSize ?? 0)
+            total += size
+            entries.append((url: url, size: size,
+                            date: values?.contentModificationDate
+                                ?? .distantPast))
+        }
+        guard total > 80 * 1024 * 1024 else { return }
+        for entry in entries.sorted(by: { $0.date < $1.date }) {
+            if total <= 64 * 1024 * 1024 { break }
+            try? fm.removeItem(at: entry.url)
+            total -= entry.size
+        }
+    }
+}
+
+/// 预览图：走 PetPreviewLoader（镜像竞速 + 内存/磁盘缓存 + 相邻预取）。
 private struct PetPreviewImage: View {
-    let urlString: String
-    /// 直连条目预览图是整张图集，只显示 idle 首格（192×208 / 1536 宽）。
-    var cropCell: Bool = false
+    let entry: PetManifestEntry
+    /// 已下载且版本一致时的本地 preview.png（零联网）。
+    var localPreviewURL: URL? = nil
     @State private var image: UIImage?
 
     var body: some View {
@@ -1446,28 +1806,10 @@ private struct PetPreviewImage: View {
                     }
             }
         }
-        .task(id: urlString) {
-            for candidate in DisplayMirror.candidates(for: urlString) {
-                guard let url = URL(string: candidate) else { continue }
-                var request = URLRequest(url: url)
-                request.timeoutInterval = 15
-                request.cachePolicy = .returnCacheDataElseLoad
-                if let (data, response) = try? await URLSession.shared
-                    .data(for: request),
-                   let http = response as? HTTPURLResponse,
-                   http.statusCode == 200,
-                   let loaded = UIImage(data: data) {
-                    if cropCell, let cg = loaded.cgImage,
-                       cg.width == 1536,
-                       let cell = cg.cropping(to: CGRect(
-                           x: 0, y: 0, width: 192, height: 208)) {
-                        image = UIImage(cgImage: cell)
-                    } else {
-                        image = loaded
-                    }
-                    return
-                }
-            }
+        .task(id: "\(entry.id)|\(entry.version)") {
+            let loaded = await PetPreviewLoader.shared.image(
+                entry: entry, localPreviewURL: localPreviewURL)
+            if let loaded { image = loaded }
         }
     }
 }

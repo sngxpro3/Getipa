@@ -1,5 +1,15 @@
 import SwiftUI
 
+/// 搜索历史快照的旁路元数据（v1.5.2）：原关键词 + 快照保存时间。
+/// 历史本体仍是 [StoreItem] 存 search-history.json（备份导出/导入
+/// 格式不变）；元数据单独存 search-history-meta.json 按项目 id 索引。
+/// 旧版本记录没有元数据：点开时按仓库全名重新联网刷新，
+/// 快照时间标注为未知，不编造时间。
+struct SearchHistoryMeta: Codable {
+    var query: String
+    var savedAt: Date
+}
+
 @MainActor
 final class SearchViewModel: ObservableObject {
     @Published var query = ""
@@ -9,13 +19,17 @@ final class SearchViewModel: ObservableObject {
     @Published private(set) var hasSearched = false
     /// 搜索历史：成功搜到的项目快照，新搜索的在最上方，上限 100 条。
     @Published private(set) var history: [StoreItem] = []
+    /// 历史快照元数据（原关键词 + 保存时间），key 为项目 id。
+    @Published private(set) var historyMeta: [String: SearchHistoryMeta] = [:]
 
-    private let api = GitHubAPI.shared
     private static let historyLimit = 100
     private static let historyFile = "search-history.json"
+    private static let historyMetaFile = "search-history-meta.json"
 
     init() {
         history = Self.loadHistory()
+        historyMeta = Self.loadHistoryMeta()
+        pruneHistoryMeta()
     }
 
     func search() async {
@@ -24,33 +38,44 @@ final class SearchViewModel: ObservableObject {
         isSearching = true
         hasSearched = true
         defer { isSearching = false }
-        let includePrerelease = AppSettings.shared.includePrerelease
         do {
-            // 粘贴的是仓库链接 / owner/repo 时直接定位单个仓库
-            if let ref = RepoRefParser.parse(text), text.contains("/") {
-                let repo = try await api.repository(owner: ref.owner, repo: ref.repo)
-                if let item = try await api.verifiedStoreItem(repo: repo, includePrerelease: includePrerelease) {
-                    results = [item]
-                    recordHistory(results)
-                } else {
-                    results = []
-                    errorMessage = "\(repo.fullName) 的最新 Release 没有 IPA 资产，已按规则过滤。"
-                }
-                return
-            }
-            let repos = try await api.searchRepositories(
-                query: "\(text) archived:false fork:false", perPage: 30)
-            results = try await api.verifiedStoreItems(
-                repos: repos, includePrerelease: includePrerelease, maxResults: 20)
-            if results.isEmpty {
-                errorMessage = "没有找到最新 Release 带 IPA 的项目，换个关键词试试，或直接粘贴仓库链接。"
+            let outcome = try await Self.performSearch(text: text)
+            results = outcome.items
+            if let emptyMessage = outcome.emptyMessage {
+                errorMessage = emptyMessage
             } else {
-                recordHistory(results)
+                recordHistory(results, query: text)
             }
         } catch {
             results = []
             errorMessage = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
         }
+    }
+
+    /// 一次外部搜索的完整逻辑（搜索页与历史点开刷新共用，口径一致）：
+    /// 粘贴仓库链接 / owner/repo 直接定位单个仓库，其余按关键词搜
+    /// GitHub 并验证最新 Release 带 IPA。联网失败抛错（调用方决定
+    /// 报错还是回退快照）；搜到了但无带 IPA 结果时 items 为空、
+    /// emptyMessage 说明原因。
+    static func performSearch(text: String) async throws
+        -> (items: [StoreItem], emptyMessage: String?) {
+        let api = GitHubAPI.shared
+        let includePrerelease = AppSettings.shared.includePrerelease
+        if let ref = RepoRefParser.parse(text), text.contains("/") {
+            let repo = try await api.repository(owner: ref.owner, repo: ref.repo)
+            if let item = try await api.verifiedStoreItem(repo: repo, includePrerelease: includePrerelease) {
+                return ([item], nil)
+            }
+            return ([], "\(repo.fullName) 的最新 Release 没有 IPA 资产，已按规则过滤。")
+        }
+        let repos = try await api.searchRepositories(
+            query: "\(text) archived:false fork:false", perPage: 30)
+        let items = try await api.verifiedStoreItems(
+            repos: repos, includePrerelease: includePrerelease, maxResults: 20)
+        if items.isEmpty {
+            return ([], "没有找到最新 Release 带 IPA 的项目，换个关键词试试，或直接粘贴仓库链接。")
+        }
+        return (items, nil)
     }
 
     /// 清空输入时回到历史视图。
@@ -61,27 +86,57 @@ final class SearchViewModel: ObservableObject {
 
     // MARK: - 搜索历史
 
-    /// 本次结果整体置顶（保持结果内顺序），旧记录中同项目移除去重，超上限截尾。
-    private func recordHistory(_ items: [StoreItem]) {
+    /// 本次结果整体置顶（保持结果内顺序），旧记录中同项目移除去重，超上限截尾；
+    /// 同时把原关键词与快照保存时间记到每个项目上（v1.5.2）。
+    private func recordHistory(_ items: [StoreItem], query: String) {
         guard !items.isEmpty else { return }
         let newIDs = Set(items.map { $0.id })
         history = Array((items + history.filter { !newIDs.contains($0.id) })
             .prefix(Self.historyLimit))
+        let now = Date()
+        for item in items {
+            historyMeta[item.id] = SearchHistoryMeta(query: query, savedAt: now)
+        }
+        pruneHistoryMeta()
         persistHistory()
+        persistHistoryMeta()
+    }
+
+    /// 历史点开联网刷新成功后，用最新结果更新快照（与重新搜索同一规则）。
+    func recordRefreshedHistory(_ items: [StoreItem], query: String) {
+        recordHistory(items, query: query)
+    }
+
+    func meta(for item: StoreItem) -> SearchHistoryMeta? {
+        historyMeta[item.id]
     }
 
     func removeHistory(_ item: StoreItem) {
         history.removeAll { $0.id == item.id }
+        historyMeta[item.id] = nil
         persistHistory()
+        persistHistoryMeta()
     }
 
     func clearHistory() {
         history = []
+        historyMeta = [:]
         persistHistory()
+        persistHistoryMeta()
+    }
+
+    /// 元数据只保留仍在历史里的项目，避免截尾/删除后残留增长。
+    private func pruneHistoryMeta() {
+        let ids = Set(history.map { $0.id })
+        historyMeta = historyMeta.filter { ids.contains($0.key) }
     }
 
     private static var historyURL: URL {
         LibraryStore.documentsDirectory.appendingPathComponent(historyFile)
+    }
+
+    private static var historyMetaURL: URL {
+        LibraryStore.documentsDirectory.appendingPathComponent(historyMetaFile)
     }
 
     private static func loadHistory() -> [StoreItem] {
@@ -91,12 +146,28 @@ final class SearchViewModel: ObservableObject {
         return (try? decoder.decode([StoreItem].self, from: data)) ?? []
     }
 
+    private static func loadHistoryMeta() -> [String: SearchHistoryMeta] {
+        guard let data = try? Data(contentsOf: historyMetaURL) else { return [:] }
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        return (try? decoder.decode([String: SearchHistoryMeta].self,
+                                    from: data)) ?? [:]
+    }
+
     private func persistHistory() {
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
         encoder.outputFormatting = [.sortedKeys]
         guard let data = try? encoder.encode(history) else { return }
         try? data.write(to: Self.historyURL, options: .atomic)
+    }
+
+    private func persistHistoryMeta() {
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        encoder.outputFormatting = [.sortedKeys]
+        guard let data = try? encoder.encode(historyMeta) else { return }
+        try? data.write(to: Self.historyMetaURL, options: .atomic)
     }
 }
 
@@ -397,15 +468,21 @@ struct SearchView: View {
                     }
                 }
             } header: {
-                HStack {
-                    Text("搜索历史（\(viewModel.history.count)）")
-                    Spacer()
-                    Button("清空所有历史", role: .destructive) {
-                        showClearHistoryConfirm = true
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack {
+                        Text("搜索历史（\(viewModel.history.count)）")
+                        Spacer()
+                        Button("清空所有历史", role: .destructive) {
+                            showClearHistoryConfirm = true
+                        }
+                        .font(.caption.weight(.semibold))
                     }
-                    .font(.caption.weight(.semibold))
-                    .textCase(nil)
+                    Text("历史记录保存的是当时搜索结果的快照。点开后会按原关键词重新联网刷新，显示最新结果；无网络时显示保存的快照，标注时间为快照保存时间，可能不是最新结果。")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
+                .textCase(nil)
             }
         }
         .listStyle(.plain)
@@ -413,25 +490,46 @@ struct SearchView: View {
     }
 
     /// 外部搜索历史卡片（窄屏单列 / 宽屏双列共用，左划删除仅窄屏）。
+    /// 点开不再直接进快照详情：先按原关键词重新联网刷新（v1.5.2），
+    /// 无网络/刷新失败回退快照并标注快照保存时间，见 HistoryRefreshView。
     private func historyCard(_ item: StoreItem) -> some View {
-        StoreCard(item: item)
-            .background(
-                NavigationLink {
-                    DetailView(item: item)
-                } label: {
-                    Color.clear
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .contentShape(Rectangle())
-                }
-                .opacity(0)
-            )
-            .contextMenu {
-                Button(role: .destructive) {
-                    viewModel.removeHistory(item)
-                } label: {
-                    Label("清除本条记录", systemImage: "trash")
-                }
+        VStack(alignment: .leading, spacing: 4) {
+            StoreCard(item: item)
+            Text(historyMetaText(item))
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .padding(.horizontal, 4)
+        }
+        .background(
+            NavigationLink {
+                HistoryRefreshView(viewModel: viewModel,
+                                   snapshot: item,
+                                   meta: viewModel.meta(for: item),
+                                   isWide: isWide)
+            } label: {
+                Color.clear
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .contentShape(Rectangle())
             }
+            .opacity(0)
+        )
+        .contextMenu {
+            Button(role: .destructive) {
+                viewModel.removeHistory(item)
+            } label: {
+                Label("清除本条记录", systemImage: "trash")
+            }
+        }
+    }
+
+    /// 历史卡片下的快照标注：原关键词 + 快照保存时间；
+    /// 旧版本记录无元数据时如实标注未知。
+    private func historyMetaText(_ item: StoreItem) -> String {
+        if let meta = viewModel.meta(for: item) {
+            return "关键词「\(meta.query)」· 快照保存于 \(SearchHistoryTime.text(meta.savedAt))"
+        }
+        return "快照保存时间未知（旧版本记录）· 点开按仓库名重新联网刷新"
     }
 
     // MARK: - 内部搜索（只查本机，输入即出结果）
@@ -1109,5 +1207,184 @@ private final class InternalSearchHistoryStore: ObservableObject {
         encoder.outputFormatting = [.sortedKeys]
         guard let data = try? encoder.encode(entries) else { return }
         try? data.write(to: Self.fileURL, options: .atomic)
+    }
+}
+
+// MARK: - 搜索历史点开刷新（v1.5.2）
+
+/// 快照时间标注格式：yyyy-MM-dd HH:mm（本地时区）。
+enum SearchHistoryTime {
+    static func text(_ date: Date) -> String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "zh_CN")
+        formatter.dateFormat = "yyyy-MM-dd HH:mm"
+        return formatter.string(from: date)
+    }
+}
+
+/// 历史记录点开后的页面：按原关键词重新联网刷新，显示最新结果；
+/// 无网络/刷新失败/最新结果为空时回退保存的快照，标注快照保存时间。
+/// 刷新成功同时用最新结果更新历史快照（与重新搜索同一规则）。
+/// 旧版本记录无原关键词时按仓库全名（owner/repo）刷新定位该项目。
+private struct HistoryRefreshView: View {
+    @ObservedObject var viewModel: SearchViewModel
+    let snapshot: StoreItem
+    let meta: SearchHistoryMeta?
+    var isWide: Bool = false
+
+    private enum Phase {
+        case loading
+        case fresh([StoreItem], Date)
+        case snapshot(reason: String)
+    }
+
+    @State private var phase: Phase = .loading
+    @State private var isRefreshing = false
+
+    private var query: String {
+        meta?.query ?? snapshot.repo.fullName
+    }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                switch phase {
+                case .loading:
+                    loadingSection
+                    snapshotCard
+                case .fresh(let items, let refreshedAt):
+                    freshHeader(count: items.count, refreshedAt: refreshedAt)
+                    resultCards(items)
+                case .snapshot(let reason):
+                    snapshotHeader(reason: reason)
+                    snapshotCard
+                }
+            }
+            .padding(.horizontal)
+            .padding(.vertical, 14)
+        }
+        .background(Color(.systemGroupedBackground))
+        .navigationTitle("搜索历史")
+        .navigationBarTitleDisplayMode(.inline)
+        .task { await refresh() }
+    }
+
+    private var loadingSection: some View {
+        HStack(spacing: 10) {
+            ProgressView().controlSize(.small)
+            Text("正在按原关键词「\(query)」重新联网刷新…")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func freshHeader(count: Int, refreshedAt: Date) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text("已按原关键词「\(query)」重新联网刷新")
+                .font(.subheadline.weight(.semibold))
+            Text("最新结果 \(count) 条 · 刷新于 \(SearchHistoryTime.text(refreshedAt))")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func snapshotHeader(reason: String) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Label("当前显示的是保存的快照，可能不是最新结果",
+                  systemImage: "clock.arrow.circlepath")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(.orange)
+            Text(reason)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            if let meta {
+                Text("快照保存于 \(SearchHistoryTime.text(meta.savedAt)) · 原关键词「\(meta.query)」")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            } else {
+                Text("快照保存时间未知（旧版本记录）")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            Button("重新联网刷新") {
+                Task { await refresh() }
+            }
+            .buttonStyle(.borderedProminent)
+            .controlSize(.small)
+            .disabled(isRefreshing)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    /// 快照卡片：点开进快照详情（离线也能看当时记录的版本与资产）。
+    private var snapshotCard: some View {
+        NavigationLink {
+            DetailView(item: snapshot)
+        } label: {
+            StoreCard(item: snapshot)
+        }
+        .buttonStyle(.plain)
+    }
+
+    @ViewBuilder
+    private func resultCards(_ items: [StoreItem]) -> some View {
+        if isWide {
+            ForEach(Array(items.pairs().enumerated()),
+                    id: \.offset) { _, pair in
+                HStack(alignment: .top, spacing: 14) {
+                    ForEach(pair) { item in
+                        resultCard(item)
+                            .frame(maxWidth: .infinity, alignment: .top)
+                    }
+                    if pair.count == 1 {
+                        Color.clear.frame(maxWidth: .infinity)
+                    }
+                }
+            }
+        } else {
+            ForEach(items) { item in
+                resultCard(item)
+            }
+        }
+    }
+
+    private func resultCard(_ item: StoreItem) -> some View {
+        NavigationLink {
+            DetailView(item: item)
+        } label: {
+            StoreCard(item: item)
+        }
+        .buttonStyle(.plain)
+    }
+
+    @MainActor
+    private func refresh() async {
+        guard !isRefreshing else { return }
+        isRefreshing = true
+        if case .snapshot = phase {
+            // 手动重试时保留快照展示，只转按钮状态，不闪回加载页。
+        } else {
+            phase = .loading
+        }
+        defer { isRefreshing = false }
+        do {
+            let outcome = try await SearchViewModel.performSearch(text: query)
+            if let emptyMessage = outcome.emptyMessage {
+                phase = .snapshot(
+                    reason: "已联网刷新，但最新结果为空：\(emptyMessage)")
+            } else {
+                phase = .fresh(outcome.items, Date())
+                viewModel.recordRefreshedHistory(outcome.items, query: query)
+            }
+        } catch is CancellationError {
+            // 页面已离开，静默。
+        } catch {
+            let message = (error as? LocalizedError)?.errorDescription
+                ?? error.localizedDescription
+            phase = .snapshot(reason: "联网刷新失败：\(message)")
+        }
     }
 }

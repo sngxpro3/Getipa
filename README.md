@@ -13,7 +13,7 @@
 [![License](https://img.shields.io/badge/License-Apache--2.0-blue?style=for-the-badge)](https://github.com/sngxpro3/Getipa)
 [![Stars](https://img.shields.io/github/stars/sngxpro3/Getipa?style=for-the-badge&color=f59e0b)](https://github.com/sngxpro3/Getipa/stargazers)
 
-当前版本 **v1.5.1 (33)** · 开发者 **公众号少年歌行pro**
+当前版本 **v1.5.2 (34)** · 开发者 **公众号少年歌行pro**
 
 > 📢 **欢迎加入少年歌行 Telegram 频道：[@sngxpost](https://t.me/sngxpost)**
 > 频道持续更新 iOS 开源项目、IPA 分享、工具资讯与教程，Getipa 新版本第一时间发布。
@@ -347,6 +347,14 @@ Getipa 通过 `LSApplicationQueriesSchemes`（含 `loadcontroller`）检测 LCSi
 ## 📝 更新日志
 
 > 维护约定：每个版本发布时在此逐项详细记录新增功能与优化（中文条目、写清用户可见的变化），便于转发与抄录；新版本条目加在最上方，历史条目不删改。
+
+### v1.5.2 (34)
+
+- 🔄 **自定义源自动刷新**：切到自定义源、回到列表、进源详情、App 回前台自动检查，15 分钟节流防频繁请求；手动下拉/长按/「刷新此源」保留且不受节流限制，失败保留缓存并显示原因
+- 📤 **分享扩展**：其他 App（如 GitHub）分享菜单出现 Getipa，识别 GitHub 仓库/软件源/IPA 链接直达；添加源与下载仍在 App 内弹窗确认，不静默执行
+- 🐾 **桌宠预览加速**：预览图镜像错峰竞速（自定义+三内置镜像+直连兜底）+内存/磁盘缓存+相邻懒预取，商店滚动更顺
+- 🔍 **搜索历史刷新**：历史记录保存的是当时搜索结果的快照。点开后会按原关键词重新联网刷新，显示最新结果；无网络时显示保存的快照，标注时间为快照保存时间，可能不是最新结果
+- 🪞 镜像复测：gh-proxy.com / gh-proxy.net / gh-proxy.org 均正常
 
 ### v1.5.1 (33)
 

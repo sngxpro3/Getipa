@@ -90,7 +90,6 @@ struct SourcesView: View {
     /// 预置源 / 推送源一键添加：打开添加页并自动解析该地址（走预览与信任流程）。
     @State private var addSheetURL: String?
     @State private var pendingDelete: SoftwareSource?
-    @State private var refreshingIDs: Set<String> = []
     /// 远程推送源（featured-sources.json），初始为内置兜底。
     @State private var featuredSources: [FeaturedSource] = FeaturedSourcesService.fallback
     /// 推送源是否已尝试拉取（区分加载中与暂无推送源，避免闪烁误报）。
@@ -100,6 +99,7 @@ struct SourcesView: View {
     @State private var openingFeaturedURL: String?
     @State private var featuredDetail: FeaturedDetailItem?
     @State private var featuredError: String?
+    @Environment(\.scenePhase) private var scenePhase
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.verticalSizeClass) private var verticalSizeClass
 
@@ -151,6 +151,20 @@ struct SourcesView: View {
         .background(Color(.systemGroupedBackground))
         .task {
             await loadFeatured()
+        }
+        // 自定义源自动刷新：切到自定义源段 / 回到本页时，
+        // 只拉已启用且超过节流间隔（15 分钟）的源；下拉仍可立即全刷。
+        .onChange(of: segment) { newSegment in
+            guard newSegment == .custom else { return }
+            Task { await store.autoRefreshStaleEnabled() }
+        }
+        .onAppear {
+            guard segment == .custom else { return }
+            Task { await store.autoRefreshStaleEnabled() }
+        }
+        .onChange(of: scenePhase) { phase in
+            guard phase == .active, segment == .custom else { return }
+            Task { await store.autoRefreshStaleEnabled() }
         }
         .background(
             // iOS 16 兼容：navigationDestination(item:) 是 iOS 17 API，
@@ -264,7 +278,7 @@ struct SourcesView: View {
                 TrackBanner(
                     icon: "tray.full.fill",
                     title: "软件源",
-                    message: "下拉刷新全部启用源；停用的源不监控更新，但仍可浏览下载。长按或左划可刷新单个源 / 删除。",
+                    message: "进入本页自动刷新过期源（15 分钟内不重复拉取），下拉可立即刷新全部启用源；停用的源不监控更新，但仍可浏览下载。长按或左划可刷新单个源 / 删除。",
                     colors: [.teal, .blue]
                 )
                 .listRowInsets(EdgeInsets())
@@ -573,7 +587,7 @@ struct SourcesView: View {
                         }
                     }
                     Spacer(minLength: 0)
-                    if refreshingIDs.contains(source.id) {
+                    if store.refreshingIDs.contains(source.id) {
                         ProgressView().controlSize(.small)
                     }
                 }
@@ -590,11 +604,9 @@ struct SourcesView: View {
 
     @MainActor
     private func refresh(_ source: SoftwareSource) {
-        guard !refreshingIDs.contains(source.id) else { return }
-        refreshingIDs.insert(source.id)
+        // 去重与转圈状态统一走 SourceStore.refreshingIDs。
         Task {
             await store.refresh(source)
-            refreshingIDs.remove(source.id)
         }
     }
 }
@@ -1295,6 +1307,7 @@ struct SourceAppsView: View {
     @State private var newsExpanded = false
     /// 源内列表排序（v1.3.0），选择持久化。
     @AppStorage("sourceAppSort") private var sortRaw = SourceAppSort.updated.rawValue
+    @Environment(\.scenePhase) private var scenePhase
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.verticalSizeClass) private var verticalSizeClass
 
@@ -1341,6 +1354,17 @@ struct SourceAppsView: View {
         }
         .navigationTitle(source?.name ?? "软件源")
         .navigationBarTitleDisplayMode(.inline)
+        // 进详情自动刷新：已添加源过期（15 分钟）才拉，停用源也刷；
+        // 未添加的临时快照刚解析完，不重复拉取。手动按钮 / 下拉不受节流限。
+        .task(id: sourceURL) {
+            guard let current = store.source(url: sourceURL) else { return }
+            await store.autoRefreshIfStale(current)
+        }
+        .onChange(of: scenePhase) { phase in
+            guard phase == .active,
+                  let current = store.source(url: sourceURL) else { return }
+            Task { await store.autoRefreshIfStale(current) }
+        }
         .toolbarBackground(.regularMaterial, for: .tabBar)
         .toolbarBackground(.visible, for: .tabBar)
         .sheet(isPresented: $showingAddSheet) {
@@ -1682,11 +1706,13 @@ struct SourceAppsView: View {
     /// 源头动作区：刷新按钮 + 监控 / 镜像开关（未添加的临时源不显示开关）。
     /// 拆出 header，降低单表达式类型检查负担。
     private func sourceActions(_ source: SoftwareSource) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
+        // 自动刷新与手动刷新共用「刷新中」状态，事事有回应。
+        let refreshing = isRefreshing || store.refreshingIDs.contains(source.id)
+        return VStack(alignment: .leading, spacing: 8) {
             Button {
                 refresh(source)
             } label: {
-                if isRefreshing {
+                if refreshing {
                     HStack(spacing: 6) {
                         ProgressView().controlSize(.small)
                         Text("刷新中…")
@@ -1698,7 +1724,7 @@ struct SourceAppsView: View {
                 }
             }
             .buttonStyle(.bordered)
-            .disabled(isRefreshing)
+            .disabled(refreshing)
             if isInStore {
                 Toggle(source.isEnabled ? "监控更新中" : "已停用监控",
                        isOn: Binding(

@@ -41,12 +41,12 @@ private struct PetPackMeta: Decodable {
 @MainActor
 final class PetManager: ObservableObject {
     static let shared = PetManager()
-    static let baseURL =
+    nonisolated static let baseURL =
         "https://raw.githubusercontent.com/sngxpro3/Getipa/main/pets/"
-    static let defaultPetID = "pink-dragon"
+    nonisolated static let defaultPetID = "pink-dragon"
 
     /// 人设 tempo（归档定版，pet.json 未带时按 id 兜底）。
-    private static let tempos: [String: Double] = [
+    private nonisolated static let tempos: [String: Double] = [
         "pink-dragon": 1.0, "red-dragon": 1.5, "green-dragon": 0.7,
         "purple-dragon": 0.55, "whale-chan": 0.9,
     ]
@@ -62,16 +62,29 @@ final class PetManager: ObservableObject {
     @Published private(set) var currentFPS: Double = 6
     @Published var bubbleText: String?
 
-    @AppStorage("petEnabled") var isEnabled: Bool = true
-    @AppStorage("petSelectedID") var selectedID: String = PetManager.defaultPetID
-    @AppStorage("petBubbleShown") private var bubbleShown = false
-    @AppStorage("petUserDisabled") private var userDisabled = false
+    @Published var isEnabled: Bool {
+        didSet { UserDefaults.standard.set(isEnabled, forKey: "petEnabled") }
+    }
+    @Published var selectedID: String {
+        didSet { UserDefaults.standard.set(selectedID, forKey: "petSelectedID") }
+    }
+    private var bubbleShown: Bool {
+        get { UserDefaults.standard.bool(forKey: "petBubbleShown") }
+        set { UserDefaults.standard.set(newValue, forKey: "petBubbleShown") }
+    }
+    private var userDisabled: Bool {
+        get { UserDefaults.standard.bool(forKey: "petUserDisabled") }
+        set { UserDefaults.standard.set(newValue, forKey: "petUserDisabled") }
+    }
 
     private var meta: PetPackMeta?
     private var retryTask: Task<Void, Never>?
     private var started = false
 
     private init() {
+        isEnabled = UserDefaults.standard.object(forKey: "petEnabled") as? Bool ?? true
+        selectedID = UserDefaults.standard.string(forKey: "petSelectedID")
+            ?? Self.defaultPetID
         refreshInstalled()
     }
 
@@ -87,13 +100,13 @@ final class PetManager: ObservableObject {
         installedVersions[selectedID] != nil
     }
 
-    static var petsDirectory: URL {
+    nonisolated static var petsDirectory: URL {
         let base = FileManager.default.urls(
             for: .applicationSupportDirectory, in: .userDomainMask)[0]
         return base.appendingPathComponent("pets", isDirectory: true)
     }
 
-    static func directory(for id: String) -> URL {
+    nonisolated static func directory(for id: String) -> URL {
         petsDirectory.appendingPathComponent(id, isDirectory: true)
     }
 

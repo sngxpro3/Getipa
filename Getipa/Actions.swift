@@ -1,4 +1,5 @@
 import SwiftUI
+import AppIntents
 
 // MARK: - 动作层（v1.4.2）：快捷指令与 URL Scheme 共用
 
@@ -126,6 +127,182 @@ final class ActionRouter: ObservableObject {
         default:
             openTab(0)
         }
+    }
+}
+
+// MARK: - 快捷指令（App Intents，iOS 16+）
+
+@MainActor
+struct CheckAllUpdatesIntent: AppIntent {
+    static var title: LocalizedStringResource = "查全部更新"
+    static var description = IntentDescription("返回 Getipa 待更新项目数量与名单。")
+    func perform() async throws -> some IntentResult & ProvidesDialog {
+        let updates = LibraryStore.shared.updatesAvailable
+        if updates.isEmpty { return .result(dialog: "当前没有待更新项目。") }
+        let names = updates.map { "\($0.repoFullName) \($0.latestTag ?? "")" }.joined(separator: "、")
+        return .result(dialog: "有 \(updates.count) 个项目待更新：\(names)")
+    }
+}
+
+@MainActor
+struct RefreshUpdatesIntent: AppIntent {
+    static var title: LocalizedStringResource = "检查全部更新"
+    static var description = IntentDescription("立即检查全部监控项目是否有新版。")
+    func perform() async throws -> some IntentResult & ProvidesDialog {
+        let count = await LibraryStore.shared.checkForUpdates()
+        return .result(dialog: count > 0 ? "检查完成，有 \(count) 个项目待更新。" : "检查完成，全部已是最新。")
+    }
+}
+
+@MainActor
+struct CheckProjectUpdateIntent: AppIntent {
+    static var title: LocalizedStringResource = "查特定项目更新"
+    static var description = IntentDescription("传入 GitHub 仓库地址，返回有无新版、最新版本与发布日期。")
+    @Parameter(title: "仓库地址") var repoURL: String
+    static var parameterSummary: some ParameterSummary { Summary("查 \(\.$repoURL) 有没有更新") }
+    func perform() async throws -> some IntentResult & ProvidesDialog {
+        guard let ref = RepoRefParser.parse(repoURL) else {
+            return .result(dialog: "仓库地址无法识别，请传 GitHub 仓库地址或 owner/repo。")
+        }
+        guard let release = try await GitHubAPI.shared.latestRelease(
+            owner: ref.owner, repo: ref.repo, includePrerelease: false) else {
+            return .result(dialog: "\(ref.fullName) 没有可用的正式版 Release。")
+        }
+        let dateText = release.publishedAt.map {
+            DateFormatter.localizedString(from: $0, dateStyle: .medium, timeStyle: .none)
+        } ?? "日期未知"
+        let tracked = LibraryStore.shared.tracked.first { $0.id == ref.fullName.lowercased() }
+        if let tracked, !tracked.knownTag.isEmpty {
+            if tracked.knownTag == release.tagName {
+                return .result(dialog: "\(ref.fullName) 已是最新版 \(release.tagName)（\(dateText) 发布）。")
+            }
+            return .result(dialog: "\(ref.fullName) 有新版 \(release.tagName)（\(dateText) 发布），你已知版本是 \(tracked.knownTag)。")
+        }
+        return .result(dialog: "\(ref.fullName) 最新版是 \(release.tagName)（\(dateText) 发布）。")
+    }
+}
+
+@MainActor
+struct OpenPageIntent: AppIntent {
+    static var title: LocalizedStringResource = "打开 Getipa 页面"
+    static var description = IntentDescription("打开推荐、热门、软件源、更新等页面。")
+    static var openAppWhenRun = true
+    @Parameter(title: "页面") var page: String
+    static var parameterSummary: some ParameterSummary { Summary("打开 Getipa 的 \(\.$page) 页面") }
+    func perform() async throws -> some IntentResult {
+        if let url = URL(string: "getipa://open?tab=\(page)") {
+            ActionRouter.shared.handle(url: url)
+        }
+        return .result()
+    }
+}
+
+@MainActor
+struct SearchProjectIntent: AppIntent {
+    static var title: LocalizedStringResource = "搜索项目"
+    static var description = IntentDescription("在 Getipa 中搜索 GitHub 项目。")
+    static var openAppWhenRun = true
+    @Parameter(title: "关键词") var query: String
+    static var parameterSummary: some ParameterSummary { Summary("在 Getipa 搜索 \(\.$query)") }
+    func perform() async throws -> some IntentResult {
+        ActionRouter.shared.search(query)
+        return .result()
+    }
+}
+
+@MainActor
+struct OpenProjectIntent: AppIntent {
+    static var title: LocalizedStringResource = "打开项目详情"
+    static var description = IntentDescription("传入 GitHub 仓库地址，打开项目详情。")
+    static var openAppWhenRun = true
+    @Parameter(title: "仓库地址") var repoURL: String
+    static var parameterSummary: some ParameterSummary { Summary("打开 \(\.$repoURL) 的详情") }
+    func perform() async throws -> some IntentResult & ProvidesDialog {
+        guard let ref = RepoRefParser.parse(repoURL) else {
+            return .result(dialog: "仓库地址无法识别。")
+        }
+        await ActionRouter.shared.openRepo(owner: ref.owner, repo: ref.repo)
+        return .result(dialog: "已打开 \(ref.fullName)。")
+    }
+}
+
+@MainActor
+struct AddSourceIntent: AppIntent {
+    static var title: LocalizedStringResource = "添加软件源"
+    static var description = IntentDescription("传入软件源地址，打开 Getipa 并经确认后添加。")
+    static var openAppWhenRun = true
+    @Parameter(title: "源地址") var sourceURL: String
+    static var parameterSummary: some ParameterSummary { Summary("添加软件源 \(\.$sourceURL)") }
+    func perform() async throws -> some IntentResult {
+        ActionRouter.shared.confirmAddSourceURL = sourceURL
+        return .result()
+    }
+}
+
+@MainActor
+struct DownloadLatestIntent: AppIntent {
+    static var title: LocalizedStringResource = "下载项目最新版"
+    static var description = IntentDescription("传入 GitHub 仓库地址，后台下载最新版 IPA 到本地。")
+    @Parameter(title: "仓库地址") var repoURL: String
+    static var parameterSummary: some ParameterSummary { Summary("下载 \(\.$repoURL) 的最新版 IPA") }
+    func perform() async throws -> some IntentResult & ProvidesDialog {
+        guard let ref = RepoRefParser.parse(repoURL) else {
+            return .result(dialog: "仓库地址无法识别。")
+        }
+        let repository = try await GitHubAPI.shared.repository(owner: ref.owner, repo: ref.repo)
+        guard let item = try await GitHubAPI.shared.verifiedStoreItem(
+            repo: repository, includePrerelease: AppSettings.shared.includePrerelease),
+              let asset = item.primaryAsset else {
+            return .result(dialog: "\(repository.fullName) 的最新 Release 没有 IPA 资产。")
+        }
+        DownloadManager.shared.startDownload(item: item, asset: asset)
+        return .result(dialog: "已开始下载 \(asset.name)，完成会通知你。")
+    }
+}
+
+@MainActor
+struct ToggleFavoriteIntent: AppIntent {
+    static var title: LocalizedStringResource = "收藏或取消收藏项目"
+    static var description = IntentDescription("传入 GitHub 仓库地址，切换收藏状态。")
+    @Parameter(title: "仓库地址") var repoURL: String
+    static var parameterSummary: some ParameterSummary { Summary("收藏或取消收藏 \(\.$repoURL)") }
+    func perform() async throws -> some IntentResult & ProvidesDialog {
+        guard let ref = RepoRefParser.parse(repoURL) else {
+            return .result(dialog: "仓库地址无法识别。")
+        }
+        let repository = try await GitHubAPI.shared.repository(owner: ref.owner, repo: ref.repo)
+        guard let item = try await GitHubAPI.shared.verifiedStoreItem(
+            repo: repository, includePrerelease: AppSettings.shared.includePrerelease) else {
+            return .result(dialog: "\(repository.fullName) 的最新 Release 没有 IPA 资产。")
+        }
+        LibraryStore.shared.toggleFavorite(item: item)
+        let favorite = LibraryStore.shared.isFavorite(owner: ref.owner, repo: ref.repo)
+        return .result(dialog: favorite ? "已收藏 \(repository.fullName)。" : "已取消收藏 \(repository.fullName)。")
+    }
+}
+
+@MainActor
+struct TogglePetIntent: AppIntent {
+    static var title: LocalizedStringResource = "桌宠开关"
+    static var description = IntentDescription("开启或关闭 Getipa 桌宠。")
+    @Parameter(title: "开启") var enabled: Bool
+    func perform() async throws -> some IntentResult & ProvidesDialog {
+        PetManager.shared.isEnabled = enabled
+        return .result(dialog: enabled ? "桌宠已开启。" : "桌宠已关闭。")
+    }
+}
+
+struct GetipaShortcuts: AppShortcutsProvider {
+    static var appShortcuts: [AppShortcut] {
+        AppShortcut(intent: CheckAllUpdatesIntent(),
+                    phrases: ["查 \(.applicationName) 更新"],
+                    shortTitle: "查全部更新", systemImageName: "bell.badge")
+        AppShortcut(intent: RefreshUpdatesIntent(),
+                    phrases: ["检查 \(.applicationName) 全部更新"],
+                    shortTitle: "检查全部更新", systemImageName: "arrow.clockwise")
+        AppShortcut(intent: OpenPageIntent(),
+                    phrases: ["打开 \(.applicationName)"],
+                    shortTitle: "打开页面", systemImageName: "bag")
     }
 }
 

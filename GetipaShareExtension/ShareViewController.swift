@@ -15,6 +15,7 @@ final class ShareViewController: UIViewController {
     private let model = ShareModel()
     private var manifest: ShareBatchManifest?
     private var batchDirectory: URL?
+    private var pasteboardFiles: [(name: String, data: Data)] = []
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -240,11 +241,33 @@ final class ShareViewController: UIViewController {
                     return
                 }
                 guard let directory else {
-                    // 降级防线：无 App Group 容器时文件无法交接，
-                    // 明确提示并给文档打开兜底，URL/文本不受影响。
-                    continuation.resume(returning: ShareRawItem(
-                        kind: .unsupportedFile, value: fileName, size: size,
-                        note: "当前签名权限不支持文件分享导入，请在文件 App 中用 Getipa 打开该文件"))
+                    // v1.5.6 扩展转存：无 App Group 时经命名剪贴板交接，
+                    // 不依赖签名权限，所有人可导入；超上限才降级文档打开。
+                    if let size, size > ShareBatchLimits.maxPasteboardFileBytes {
+                        continuation.resume(returning: ShareRawItem(
+                            kind: .unsupportedFile, value: fileName, size: size,
+                            note: "文件超过 100MB，请在文件 App 中用 Getipa 打开该文件"))
+                        return
+                    }
+                    guard let data = try? Data(contentsOf: tempURL) else {
+                        continuation.resume(returning: ShareRawItem(
+                            kind: .unsupportedFile, value: fileName, size: size,
+                            note: "文件读取失败"))
+                        return
+                    }
+                    DispatchQueue.main.async { [weak self] in
+                        guard let self else {
+                            continuation.resume(returning: ShareRawItem(
+                                kind: .unsupportedFile, value: fileName,
+                                size: size, note: "文件转存失败，请重试"))
+                            return
+                        }
+                        let pasteboardIndex = self.pasteboardFiles.count
+                        self.pasteboardFiles.append((fileName, data))
+                        continuation.resume(returning: ShareRawItem(
+                            kind: .file, value: fileName, size: size,
+                            pasteboardIndex: pasteboardIndex))
+                    }
                     return
                 }
                 let relativePath = "files/\(index)-\(fileName)"
@@ -278,7 +301,19 @@ final class ShareViewController: UIViewController {
                                                   value: manifest.id)]
             url = components.url
         } else {
-            // 无 App Group：URL/文本批次 inline 降级通道。
+            // 无 App Group：文件先写入命名剪贴板转存，批次 inline 传递。
+            if !pasteboardFiles.isEmpty {
+                let pasteboard = UIPasteboard(
+                    name: UIPasteboard.Name(ShareBatchLimits.pasteboardName),
+                    create: true)
+                pasteboard?.setItems(
+                    pasteboardFiles.map {
+                        [ShareBatchLimits.pasteboardFileType: $0.data,
+                         ShareBatchLimits.pasteboardNameType: $0.name]
+                    },
+                    options: [.expirationDate:
+                                Date().addingTimeInterval(3600)])
+            }
             url = manifest.inlineRouteURL()
         }
         guard let url else {

@@ -197,7 +197,7 @@ enum DisplayMirror {
                 request.setValue("no-cache", forHTTPHeaderField: "Cache-Control")
                 request.setValue("no-cache", forHTTPHeaderField: "Pragma")
             }
-            request.setValue("Getipa/1.5.5 (iOS)", forHTTPHeaderField: "User-Agent")
+            request.setValue("Getipa/1.5.6 (iOS)", forHTTPHeaderField: "User-Agent")
             do {
                 let (data, response) = try await URLSession.shared.data(for: request)
                 if let http = response as? HTTPURLResponse, http.statusCode == 200 {

@@ -346,7 +346,19 @@ final class GetipaTests: XCTestCase {
     func testShareGroupRenamedWithLegacyDualScan() {
         XCTAssertEqual(ShareGroup.identifier, "group.8e0bc870a21520b9.1")
         XCTAssertEqual(ShareGroup.legacyIdentifier, "group.com.sngx.getipa")
-        XCTAssertEqual(ShareGroup.identifiers.count, 2)
+        XCTAssertTrue(ShareGroup.identifiers.contains(ShareGroup.identifier))
+        XCTAssertTrue(ShareGroup.identifiers.contains(ShareGroup.legacyIdentifier))
+    }
+
+    func testPasteboardIndexRoundTripAndLegacyDecode() {
+        let manifest = ShareBatchManifest(items: [
+            ShareRawItem(kind: .file, value: "a.ipa", pasteboardIndex: 0)])
+        let decoded = ShareBatchManifest.decode(
+            ShareBatchManifest.encode(manifest)!)
+        XCTAssertEqual(decoded?.items.first?.pasteboardIndex, 0)
+        // 旧清单无 pasteboardIndex 字段仍可解码（历史兼容）。
+        let legacy = #"{"createdAt":"2026-12-20T00:00:00Z","id":"\#(manifest.id)","isComplete":true,"items":[{"id":"x","kind":"url","value":"https://example.com"}],"truncatedCount":0}"#
+        XCTAssertNotNil(ShareBatchManifest.decode(Data(legacy.utf8)))
     }
 
     @MainActor

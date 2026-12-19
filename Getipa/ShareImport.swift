@@ -330,6 +330,57 @@ final class ShareImportManager: ObservableObject {
         presentNextIfPossible()
     }
 
+    /// inline 批次（无 App Group）：剪贴板转存文件物化到本地临时目录，
+    /// 与文档打开同一处理路径；物化后清空剪贴板防残留。
+    func presentInline(manifest: ShareBatchManifest) {
+        var manifest = manifest
+        guard manifest.items.contains(where: { $0.pasteboardIndex != nil })
+        else {
+            present(manifest: manifest, directory: nil)
+            return
+        }
+        let pasteboard = UIPasteboard(
+            name: UIPasteboard.Name(ShareBatchLimits.pasteboardName),
+            create: false)
+        let pasteboardItems = pasteboard?.items ?? []
+        let directory = LibraryStore.documentsDirectory
+            .appendingPathComponent("ShareImportTemp/\(manifest.id)",
+                                    isDirectory: true)
+        let filesDir = directory.appendingPathComponent("files",
+                                                        isDirectory: true)
+        try? FileManager.default.createDirectory(
+            at: filesDir, withIntermediateDirectories: true)
+        for index in manifest.items.indices {
+            guard let pasteboardIndex = manifest.items[index].pasteboardIndex
+            else { continue }
+            manifest.items[index].pasteboardIndex = nil
+            guard pasteboardItems.indices.contains(pasteboardIndex),
+                  let data = pasteboardItems[pasteboardIndex][
+                    ShareBatchLimits.pasteboardFileType] as? Data else {
+                manifest.items[index].kind = .unsupportedFile
+                manifest.items[index].note = "文件转存读取失败，请重新分享"
+                continue
+            }
+            let fileName = ShareTextTools.sanitizedFileName(
+                manifest.items[index].value)
+            let relativePath = "files/\(pasteboardIndex)-\(fileName)"
+            do {
+                try data.write(
+                    to: directory.appendingPathComponent(relativePath),
+                    options: .atomic)
+                manifest.items[index].value = fileName
+                manifest.items[index].relativePath = relativePath
+                manifest.items[index].size = Int64(data.count)
+            } catch {
+                manifest.items[index].kind = .unsupportedFile
+                manifest.items[index].note =
+                    "文件保存失败：\(error.localizedDescription)"
+            }
+        }
+        pasteboard?.items = []
+        present(manifest: manifest, directory: directory)
+    }
+
     /// 文档类型兜底（文件 App「用 Getipa 打开」，不依赖 App Group）：
     /// IPA/TIPA 导入、TXT/MD 读 URL、其他明确不支持。
     func handleDocument(url: URL) {

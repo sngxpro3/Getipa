@@ -13,7 +13,7 @@
 [![License](https://img.shields.io/badge/License-Apache--2.0-blue?style=for-the-badge)](https://github.com/sngxpro3/Getipa)
 [![Stars](https://img.shields.io/github/stars/sngxpro3/Getipa?style=for-the-badge&color=f59e0b)](https://github.com/sngxpro3/Getipa/stargazers)
 
-当前版本 **v1.5.5 (37)** · 开发者 **公众号少年歌行pro**
+当前版本 **v1.5.6 (38)** · 开发者 **公众号少年歌行pro**
 
 > 📢 **欢迎加入少年歌行 Telegram 频道：[@sngxpost](https://t.me/sngxpost)**
 > 频道持续更新 iOS 开源项目、IPA 分享、工具资讯与教程，Getipa 新版本第一时间发布。
@@ -347,6 +347,10 @@ Getipa 通过 `LSApplicationQueriesSchemes`（含 `loadcontroller`）检测 LCSi
 ## 📝 更新日志
 
 > 维护约定：每个版本发布时在此逐项详细记录新增功能与优化（中文条目、写清用户可见的变化），便于转发与抄录；新版本条目加在最上方，历史条目不删改。
+
+### v1.5.6 (38)
+
+- 📤 **分享文件所有人可导入**：扩展转存方案——先动态发现签名描述文件实际 App Group 组名命中共享容器；无 App Group 权限时文件经命名剪贴板转存交接主 App，不再依赖签名权限，选中文件分享选 Getipa 即可导入处理（单文件 100MB 内；超限或扩展被剥时仍可用文件 App「用 Getipa 打开」兜底，主功能零依赖）
 
 ### v1.5.5 (37)
 

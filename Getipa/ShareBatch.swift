@@ -17,6 +17,11 @@ enum ShareBatchLimits {
     static let maxExtractedURLs = 50
     static let maxTextFileBytes = 2 * 1024 * 1024
     static let maxInlineTextChars = 200_000
+    /// 无 App Group 时剪贴板转存单文件上限（扩展内存防线）。
+    static let maxPasteboardFileBytes: Int64 = 100 * 1024 * 1024
+    static let pasteboardName = "com.sngx.getipa.share"
+    static let pasteboardFileType = "com.sngx.getipa.share-file"
+    static let pasteboardNameType = "com.sngx.getipa.share-filename"
 }
 
 enum ShareGroup {
@@ -25,12 +30,43 @@ enum ShareGroup {
     /// 改组名前点「稍后」的待处理批次不丢失。扩展只写新组。
     static let identifier = "group.8e0bc870a21520b9.1"
     static let legacyIdentifier = "group.com.sngx.getipa"
-    static let identifiers = [identifier, legacyIdentifier]
+    /// v1.5.6 动态发现：签名器可能把 App Group 改写为描述文件预置组，
+    /// 从 embedded.mobileprovision 解析实际组名，任何证书都优先命中；
+    /// 已知组名兜底双扫描。解析失败静默降级。
+    static var identifiers: [String] {
+        var result: [String] = []
+        for id in discoveredIdentifiers + [identifier, legacyIdentifier]
+        where !result.contains(id) { result.append(id) }
+        return result
+    }
 
-    /// 容器探测全部静默：读不到返回 nil，绝不崩溃/卡启动（降级防线）。
+    static var discoveredIdentifiers: [String] {
+        guard let url = Bundle.main.url(forResource: "embedded",
+                                        withExtension: "mobileprovision"),
+              let data = try? Data(contentsOf: url),
+              let text = String(data: data, encoding: .isoLatin1),
+              let start = text.range(of: "<?xml"),
+              let end = text.range(of: "</plist>"),
+              let plistData = String(text[start.lowerBound..<end.upperBound])
+                .data(using: .utf8),
+              let plist = try? PropertyListSerialization.propertyList(
+                from: plistData, format: nil) as? [String: Any],
+              let entitlements = plist["Entitlements"] as? [String: Any],
+              let groups = entitlements[
+                "com.apple.security.application-groups"] as? [String]
+        else { return [] }
+        return groups.filter { $0.hasPrefix("group.") }
+    }
+
+    /// 容器探测全部静默：按发现顺序取第一个可读容器。
     static var containerURL: URL? {
-        FileManager.default.containerURL(
-            forSecurityApplicationGroupIdentifier: identifier)
+        for id in identifiers {
+            if let url = FileManager.default.containerURL(
+                forSecurityApplicationGroupIdentifier: id) {
+                return url
+            }
+        }
+        return nil
     }
 
     static var inboxURL: URL? {
@@ -79,15 +115,19 @@ struct ShareRawItem: Codable, Hashable, Identifiable {
     var size: Int64?
     /// 扩展侧已知的说明（如不支持原因、超限提示），主 App 原样展示。
     var note: String?
+    /// 无 App Group 时剪贴板转存序号（v1.5.6），主 App 物化后清掉。
+    var pasteboardIndex: Int?
 
     init(kind: Kind, value: String, relativePath: String? = nil,
-         size: Int64? = nil, note: String? = nil) {
+         size: Int64? = nil, note: String? = nil,
+         pasteboardIndex: Int? = nil) {
         self.id = UUID().uuidString
         self.kind = kind
         self.value = value
         self.relativePath = relativePath
         self.size = size
         self.note = note
+        self.pasteboardIndex = pasteboardIndex
     }
 
     var fileExtension: String {

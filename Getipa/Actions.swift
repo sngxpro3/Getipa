@@ -143,8 +143,7 @@ final class ActionRouter: ObservableObject {
             // 无 App Group 时的 inline 降级批次（仅 URL/文本）。
             if let data = query["data"],
                let manifest = ShareBatchManifest.decodeInline(data) {
-                ShareImportManager.shared.present(manifest: manifest,
-                                                  directory: nil)
+                ShareImportManager.shared.presentInline(manifest: manifest)
             } else {
                 message = "分享内容读取失败，请重新分享。"
             }

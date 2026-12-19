@@ -33,34 +33,8 @@ final class ActionRouter: ObservableObject {
         openTab(1)
     }
 
-    func openRepo(owner: String, repo: String) async {
-        do {
-            let repository = try await GitHubAPI.shared.repository(owner: owner, repo: repo)
-            if let item = try await GitHubAPI.shared.verifiedStoreItem(
-                repo: repository, includePrerelease: AppSettings.shared.includePrerelease) {
-                repoDetailItem = item
-            } else {
-                message = "\(repository.fullName) 的最新 Release 没有 IPA 资产。"
-            }
-        } catch {
-            message = "打开项目失败：\(error.localizedDescription)"
-        }
-    }
-
-    // MARK: 待确认动作
-
-    func confirmAddSource() async {
-        guard let url = confirmAddSourceURL else { return }
-        confirmAddSourceURL = nil
-        do {
-            let preview = try await SourceService.preview(urlString: url)
-            SourceStore.shared.add(preview.source)
-            openStore(track: .sources)
-            message = "已添加软件源「\(preview.source.name)」。"
-        } catch {
-            message = "添加软件源失败：\(error.localizedDescription)"
-        }
-    }
+    func openRepo(owner: String, repo: String) async {}
+    func confirmAddSource() async {}
 
     func confirmStartDownload() {}
 

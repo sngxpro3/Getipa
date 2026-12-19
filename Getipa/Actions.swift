@@ -56,8 +56,13 @@ final class ActionRouter: ObservableObject {
             SourceStore.shared.add(preview.source)
             openStore(track: .sources)
             message = "已添加软件源「\(preview.source.name)」。"
+            NotificationManager.notifyInfo(title: "软件源已添加",
+                body: "已添加软件源「\(preview.source.name)」。",
+                tab: 0)
         } catch {
             message = "添加软件源失败：\(error.localizedDescription)"
+            NotificationManager.notifyInfo(title: "添加软件源失败",
+                body: message ?? "", tab: 0)
         }
     }
 
@@ -104,12 +109,16 @@ final class ActionRouter: ObservableObject {
             case "recommended": openStore(track: .recommended)
             case "hot": openStore(track: .hot)
             case "sources": openStore(track: .sources)
-            default: openTab(0)
+            case "store", nil: openTab(0)
+            default:
+                message = "页面参数无法识别，可选 store / recommended / hot / sources / search / downloads / updates / settings。"
+                openTab(0)
             }
         case "updates":
             openTab(3)
         case "search":
-            if let q = query["q"], !q.isEmpty { search(q) } else { openTab(1) }
+            if let q = query["q"], !q.isEmpty { search(q) }
+            else { message = "搜索链接缺少关键词参数 q。"; openTab(1) }
         case "repo":
             if let ref = RepoRefParser.parse(query["url"] ?? "") {
                 Task { await openRepo(owner: ref.owner, repo: ref.repo) }
@@ -119,12 +128,17 @@ final class ActionRouter: ObservableObject {
         case "addsource":
             if let sourceURL = query["url"], !sourceURL.isEmpty {
                 confirmAddSourceURL = sourceURL
+            } else {
+                message = "添加软件源链接缺少源地址参数 url。"
             }
         case "download":
             if let downloadURL = query["url"], !downloadURL.isEmpty {
                 confirmDownload = (downloadURL, query["name"] ?? "")
+            } else {
+                message = "下载链接缺少 IPA 地址参数 url。"
             }
         default:
+            message = "无法识别的 getipa:// 链接：\(host)。"
             openTab(0)
         }
     }
@@ -136,16 +150,22 @@ struct CheckAllUpdatesIntent: AppIntent {
     static var title: LocalizedStringResource = "读取待更新名单"
     static var description = IntentDescription("只读本地已知结果，返回待更新数量、名单与仓库地址列表（可遍历逐个自动下载），不联网。")
     @Parameter(title: "静默（不弹结果）", default: false) var silent: Bool
-    func perform() async throws -> some IntentResult & ReturnsValue<[String]> {
+    func perform() async throws -> some IntentResult & ReturnsValue<[String]> & ProvidesDialog {
         let updates = await MainActor.run { LibraryStore.shared.updatesAvailable }
         // 返回值：待更新项目的仓库地址列表（owner/repo），
         // 快捷指令可「重复」遍历逐个调用「下载项目最新 IPA」自动下载。
+        // dialog 播报数量+名单供 Siri/手动运行（v1.4.7 恢复播报）；
+        // 静默开时不给 dialog，自动化无感完成。
         let repos = updates.map(\.repoFullName).filter { RepoRefParser.parse($0) != nil }
+        if silent { return .result(value: repos) }
         if updates.isEmpty {
-            return .result(value: repos)
+            return .result(value: repos,
+                           dialog: "暂无待更新项，监控项目全部已是最新。")
         }
-        let names = updates.map { "\($0.repoFullName) \($0.latestTag ?? "")" }.joined(separator: "、")
-        return .result(value: repos)
+        let names = updates.map { "\($0.repoFullName) \($0.latestTag ?? "")" }
+            .joined(separator: "、")
+        return .result(value: repos,
+                       dialog: "有 \(updates.count) 个待更新：\(names)。")
     }
 }
 
@@ -159,32 +179,80 @@ struct RefreshUpdatesIntent: AppIntent {
     static var parameterSummary: some ParameterSummary {
         Summary("检查监控更新，静默 \(\.$silent)，App 通知 \(\.$notifyApp)，自动下载 \(\.$autoDownload)，无更新也通知 \(\.$notifyWhenNoUpdate)")
     }
-    func perform() async throws -> some IntentResult & ReturnsValue<Int> {
-        let result = await { @MainActor () async -> (Int, Int) in
+    func perform() async throws -> some IntentResult & ReturnsValue<Int> & ProvidesDialog {
+        let outcome = await { @MainActor () async -> (count: Int, text: String) in
             // App 自发通知（带 logo、点名+版本号、仅新发现去重）；
             // 快捷指令只负责触发，不再重复通知。
             await LibraryStore.shared.checkForUpdates(notify: notifyApp, forceRefresh: true)
+            let check = LibraryStore.shared.lastCheckOutcome
             let updates = LibraryStore.shared.updatesAvailable
-            if updates.isEmpty && notifyApp && notifyWhenNoUpdate {
+            // 误报坑（v1.4.7）：正在检查/无监控/有失败时不发「无更新」。
+            if updates.isEmpty && notifyApp && notifyWhenNoUpdate
+                && check.state == .completed && check.failedCount == 0 {
                 NotificationManager.notifyNoUpdates()
             }
-            var started = 0
+            var started: [String] = []
+            var skipped: [String] = []
             if autoDownload {
-                for item in updates where !item.isSourceItem {
+                for item in updates {
+                    if item.isSourceItem {
+                        skipped.append("\(item.repoFullName)（软件源项目，请在更新页下载）")
+                        continue
+                    }
                     guard let ref = RepoRefParser.parse(item.repoFullName),
                           let repository = try? await GitHubAPI.shared.repository(
                             owner: ref.owner, repo: ref.repo),
                           let storeItem = try? await GitHubAPI.shared.verifiedStoreItem(
                             repo: repository,
                             includePrerelease: AppSettings.shared.includePrerelease),
-                          let asset = storeItem.primaryAsset else { continue }
+                          let asset = storeItem.primaryAsset else {
+                        skipped.append("\(item.repoFullName)（无 IPA 资产或获取失败）")
+                        continue
+                    }
                     DownloadManager.shared.startDownload(item: storeItem, asset: asset)
-                    started += 1
+                    started.append(item.repoFullName)
                 }
             }
-            return (updates.count, started)
+            var text: String
+            switch check.state {
+            case .alreadyChecking:
+                text = "正在检查更新中，请稍后再看结果。"
+            case .noMonitored:
+                text = check.message.isEmpty
+                    ? "暂无被监控的项目，下载或收藏后会自动监控更新。"
+                    : check.message
+            case .completed:
+                if updates.isEmpty {
+                    text = check.failedCount > 0
+                        ? "检查完成，但有 \(check.failedCount) 个项目未能检查（网络或限流），暂时没发现待更新项，结果可能不完整。"
+                        : "检查完成，监控项目全部已是最新。"
+                } else {
+                    let names = updates.map { "\($0.repoFullName) \($0.latestTag ?? "")" }
+                        .joined(separator: "、")
+                    text = "检查完成，有 \(updates.count) 个待更新：\(names)。"
+                    if check.failedCount > 0 {
+                        text += "另有 \(check.failedCount) 个项目未能检查。"
+                    }
+                }
+            }
+            if autoDownload && !updates.isEmpty {
+                if !started.isEmpty {
+                    text += "已开始自动下载：\(started.joined(separator: "、"))。"
+                }
+                if !skipped.isEmpty {
+                    text += "未自动下载：\(skipped.joined(separator: "；"))。"
+                }
+            }
+            if notifyApp,
+               await NotificationManager.authorizationStatus() == .denied {
+                text += "注意：Getipa 通知权限已被拒绝，App 通知发不出来，请到系统「设置 → 通知 → Getipa」开启。"
+            }
+            return (updates.count, text)
         }()
-        return .result(value: result.0)
+        // 静默开（自动化默认）：无 dialog 无感完成，靠 App 通知回应；
+        // 静默关（Siri/手动）：dialog 播报结果，事事有回应不需点击确认。
+        if silent { return .result(value: outcome.count) }
+        return .result(value: outcome.count, dialog: IntentDialog(stringLiteral: outcome.text))
     }
 }
 
@@ -198,8 +266,14 @@ struct CheckProjectUpdateIntent: AppIntent {
         guard let ref = RepoRefParser.parse(repoURL) else {
             return .result(dialog: "仓库地址无法识别，请传 GitHub 仓库地址或 owner/repo。")
         }
-        guard let release = try await GitHubAPI.shared.latestRelease(
-            owner: ref.owner, repo: ref.repo, includePrerelease: false) else {
+        let release: GHRelease?
+        do {
+            release = try await GitHubAPI.shared.latestRelease(
+                owner: ref.owner, repo: ref.repo, includePrerelease: false)
+        } catch {
+            return .result(dialog: "查询 \(ref.fullName) 失败：\(error.localizedDescription)")
+        }
+        guard let release else {
             return .result(dialog: "\(ref.fullName) 没有可用的正式版 Release。")
         }
         let dateText = release.publishedAt.map {
@@ -223,11 +297,16 @@ struct OpenPageIntent: AppIntent {
     static var openAppWhenRun = true
     @Parameter(title: "页面") var page: String
     static var parameterSummary: some ParameterSummary { Summary("打开 Getipa 的 \(\.$page) 页面") }
-    func perform() async throws -> some IntentResult {
+    func perform() async throws -> some IntentResult & ProvidesDialog {
+        let known = ["store", "recommended", "hot", "sources",
+                     "search", "downloads", "updates", "settings"]
+        guard known.contains(page.lowercased()) else {
+            return .result(dialog: "页面参数无法识别，可选：\(known.joined(separator: " / "))。")
+        }
         if let url = URL(string: "getipa://open?tab=\(page)") {
             ActionRouter.shared.handle(url: url)
         }
-        return .result()
+        return .result(dialog: "已打开 Getipa 的 \(page) 页面。")
     }
 }
 
@@ -238,9 +317,13 @@ struct SearchProjectIntent: AppIntent {
     static var openAppWhenRun = true
     @Parameter(title: "关键词") var query: String
     static var parameterSummary: some ParameterSummary { Summary("在 Getipa 搜索 \(\.$query)") }
-    func perform() async throws -> some IntentResult {
-        ActionRouter.shared.search(query)
-        return .result()
+    func perform() async throws -> some IntentResult & ProvidesDialog {
+        let keyword = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !keyword.isEmpty else {
+            return .result(dialog: "搜索关键词为空，请输入要搜索的项目名。")
+        }
+        ActionRouter.shared.search(keyword)
+        return .result(dialog: "已在 Getipa 搜索「\(keyword)」。")
     }
 }
 
@@ -252,12 +335,16 @@ struct OpenProjectIntent: AppIntent {
     @Parameter(title: "仓库地址") var repoURL: String
     @Parameter(title: "静默（不弹结果）", default: true) var silent: Bool
     static var parameterSummary: some ParameterSummary { Summary("打开 \(\.$repoURL) 的详情") }
-    func perform() async throws -> some IntentResult {
+    func perform() async throws -> some IntentResult & ProvidesDialog {
         guard let ref = RepoRefParser.parse(repoURL) else {
-            return .result()
+            return .result(dialog: "仓库地址无法识别，请传 GitHub 仓库地址或 owner/repo。")
         }
         await ActionRouter.shared.openRepo(owner: ref.owner, repo: ref.repo)
-        return .result()
+        if silent { return .result() }
+        if let message = ActionRouter.shared.message {
+            return .result(dialog: IntentDialog(stringLiteral: message))
+        }
+        return .result(dialog: "已打开 \(ref.fullName) 的详情页。")
     }
 }
 
@@ -268,9 +355,13 @@ struct AddSourceIntent: AppIntent {
     static var openAppWhenRun = true
     @Parameter(title: "源地址") var sourceURL: String
     static var parameterSummary: some ParameterSummary { Summary("添加软件源 \(\.$sourceURL)") }
-    func perform() async throws -> some IntentResult {
-        ActionRouter.shared.confirmAddSourceURL = sourceURL
-        return .result()
+    func perform() async throws -> some IntentResult & ProvidesDialog {
+        let trimmed = sourceURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            return .result(dialog: "源地址为空，请输入软件源地址。")
+        }
+        ActionRouter.shared.confirmAddSourceURL = trimmed
+        return .result(dialog: "已打开 Getipa，请确认后添加该软件源；添加结果会再通知你。")
     }
 }
 
@@ -281,18 +372,23 @@ struct DownloadLatestIntent: AppIntent {
     @Parameter(title: "仓库地址") var repoURL: String
     @Parameter(title: "静默（不弹结果）", default: true) var silent: Bool
     static var parameterSummary: some ParameterSummary { Summary("下载 \(\.$repoURL) 的最新版 IPA") }
-    func perform() async throws -> some IntentResult {
+    func perform() async throws -> some IntentResult & ProvidesDialog {
         guard let ref = RepoRefParser.parse(repoURL) else {
-            return .result()
+            return .result(dialog: "仓库地址无法识别，请传 GitHub 仓库地址或 owner/repo。")
         }
-        let repository = try await GitHubAPI.shared.repository(owner: ref.owner, repo: ref.repo)
-        guard let item = try await GitHubAPI.shared.verifiedStoreItem(
-            repo: repository, includePrerelease: AppSettings.shared.includePrerelease),
-              let asset = item.primaryAsset else {
-            return .result()
+        do {
+            let repository = try await GitHubAPI.shared.repository(owner: ref.owner, repo: ref.repo)
+            guard let item = try await GitHubAPI.shared.verifiedStoreItem(
+                repo: repository, includePrerelease: AppSettings.shared.includePrerelease),
+                  let asset = item.primaryAsset else {
+                return .result(dialog: "\(ref.fullName) 的最新 Release 没有 IPA 资产，未开始下载。")
+            }
+            DownloadManager.shared.startDownload(item: item, asset: asset)
+            if silent { return .result() }
+            return .result(dialog: "已开始下载 \(ref.fullName) 最新版 \(asset.name)，完成或失败都会通知你。")
+        } catch {
+            return .result(dialog: "下载 \(ref.fullName) 失败：\(error.localizedDescription)")
         }
-        DownloadManager.shared.startDownload(item: item, asset: asset)
-        return .result()
     }
 }
 
@@ -303,18 +399,28 @@ struct ToggleFavoriteIntent: AppIntent {
     @Parameter(title: "仓库地址") var repoURL: String
     @Parameter(title: "静默（不弹结果）", default: true) var silent: Bool
     static var parameterSummary: some ParameterSummary { Summary("收藏或取消收藏 \(\.$repoURL)") }
-    func perform() async throws -> some IntentResult {
+    func perform() async throws -> some IntentResult & ProvidesDialog {
         guard let ref = RepoRefParser.parse(repoURL) else {
-            return .result()
+            return .result(dialog: "仓库地址无法识别，请传 GitHub 仓库地址或 owner/repo。")
         }
-        let repository = try await GitHubAPI.shared.repository(owner: ref.owner, repo: ref.repo)
-        guard let item = try await GitHubAPI.shared.verifiedStoreItem(
-            repo: repository, includePrerelease: AppSettings.shared.includePrerelease) else {
-            return .result()
+        do {
+            let repository = try await GitHubAPI.shared.repository(owner: ref.owner, repo: ref.repo)
+            guard let item = try await GitHubAPI.shared.verifiedStoreItem(
+                repo: repository, includePrerelease: AppSettings.shared.includePrerelease) else {
+                return .result(dialog: "\(ref.fullName) 的最新 Release 没有 IPA 资产，未收藏。")
+            }
+            LibraryStore.shared.toggleFavorite(item: item)
+            let favorite = LibraryStore.shared.isFavorite(owner: ref.owner, repo: ref.repo)
+            let text = favorite ? "已收藏 \(ref.fullName)，并开始监控更新。"
+                                : "已取消收藏 \(ref.fullName)。"
+            if silent {
+                NotificationManager.notifyInfo(title: "收藏状态已更新", body: text, tab: 3)
+                return .result()
+            }
+            return .result(dialog: IntentDialog(stringLiteral: text))
+        } catch {
+            return .result(dialog: "收藏操作失败：\(error.localizedDescription)")
         }
-        LibraryStore.shared.toggleFavorite(item: item)
-        let favorite = LibraryStore.shared.isFavorite(owner: ref.owner, repo: ref.repo)
-        return .result()
     }
 }
 
@@ -324,9 +430,15 @@ struct TogglePetIntent: AppIntent {
     static var description = IntentDescription("开启或关闭 Getipa 桌宠。")
     @Parameter(title: "开启") var enabled: Bool
     @Parameter(title: "静默（不弹结果）", default: true) var silent: Bool
-    func perform() async throws -> some IntentResult {
+    func perform() async throws -> some IntentResult & ProvidesDialog {
         PetManager.shared.isEnabled = enabled
-        return .result()
+        let text = enabled ? "桌宠已开启。" : "桌宠已关闭。"
+        if enabled { PetManager.shared.showBubble("我回来啦～") }
+        if silent {
+            NotificationManager.notifyInfo(title: "桌宠开关", body: text, tab: 4)
+            return .result()
+        }
+        return .result(dialog: IntentDialog(stringLiteral: text))
     }
 }
 
@@ -343,8 +455,8 @@ struct ActionsGuideView: View {
     }
 
     private let shortcutEntries: [Entry] = [
-        Entry(title: "读取待更新名单", detail: "只读本地已知结果，返回待更新数量、名单与仓库地址列表；可开静默不弹结果。通知优先由 App 发出，快捷指令通知仅作兜底，避免重复。", example: nil),
-        Entry(title: "检查监控中所有项目更新情况", detail: "一步触发无感完成：默认静默不弹结果，有更新由 Getipa 自己发带图标通知点名+版本号（去重不重复）；可开「自动下载更新」逐个下载最新 IPA。拼法：快捷指令里只放这一个动作，定时自动化触发即可，无需再拼如果/通知。", example: nil),
+        Entry(title: "读取待更新名单", detail: "只读本地已知结果不联网：播报待更新数量与名单，返回值是仓库地址列表（可遍历逐个自动下载）；静默开则不播报只返回列表。", example: nil),
+        Entry(title: "检查监控中所有项目更新情况", detail: "一步触发无感完成：默认静默不弹结果，有更新由 Getipa 自己发带图标通知点名+版本号（去重不重复），检查失败/限流也会如实通知；可开「自动下载更新」逐个下载最新 IPA，软件源项目会点名跳过。拼法：快捷指令里只放这一个动作，定时自动化触发即可，无需再拼如果/通知。Siri 说「Getipa 有更新吗」会语音播报结果。", example: nil),
         Entry(title: "查单个项目新版", detail: "传 GitHub 仓库地址，返回有无新版、最新版本与日期。", example: "sngxpro3/Getipa"),
         Entry(title: "打开 Getipa 指定页面", detail: "页面参数：recommended 推荐 / hot 热门 / sources 软件源 / updates 更新 / search 搜索 / downloads 已下载 / settings 设置。", example: "recommended"),
         Entry(title: "搜索 GitHub 项目", detail: "传关键词打开外部搜索结果。", example: "文件管理"),
@@ -426,9 +538,14 @@ struct DownloadHistoryIntent: AppIntent {
         guard let ref = RepoRefParser.parse(repoURL) else {
             return .result(dialog: "仓库地址无法识别。")
         }
-        let result = try await GitHubAPI.shared.releaseListForCheck(
-            owner: ref.owner, repo: ref.repo, channel: .beta,
-            forceRefresh: false, allowAtomFallback: false)
+        let result: GitHubAPI.ReleaseListResult
+        do {
+            result = try await GitHubAPI.shared.releaseListForCheck(
+                owner: ref.owner, repo: ref.repo, channel: .beta,
+                forceRefresh: false, allowAtomFallback: false)
+        } catch {
+            return .result(dialog: "获取 \(ref.fullName) 历史版本失败：\(error.localizedDescription)")
+        }
         let withIPA = result.releases.filter { !$0.ipaAssets.isEmpty }
         guard !withIPA.isEmpty else {
             return .result(dialog: "\(ref.fullName) 没有带 IPA 的历史版本。")
@@ -445,7 +562,12 @@ struct DownloadHistoryIntent: AppIntent {
             let list = withIPA.map(\.tagName).joined(separator: "、")
             return .result(dialog: "没有版本 \(wanted)。可选版本：\(list)")
         }
-        let repository = try await GitHubAPI.shared.repository(owner: ref.owner, repo: ref.repo)
+        let repository: GHRepository
+        do {
+            repository = try await GitHubAPI.shared.repository(owner: ref.owner, repo: ref.repo)
+        } catch {
+            return .result(dialog: "获取 \(ref.fullName) 信息失败：\(error.localizedDescription)")
+        }
         let item = StoreItem(repo: repository, release: release)
         DownloadManager.shared.startDownload(item: item, asset: asset)
         return .result(dialog: "已开始下载 \(ref.fullName) \(release.tagName) 的 \(asset.name)。")
@@ -467,8 +589,11 @@ struct ShortcutCard: Codable, Identifiable, Hashable {
     let icon: String?
     let url: String
     let order: Int?
+    /// 卡片底色样式（v1.4.7）：blue/purple/green/orange/pink/teal/red/indigo，
+    /// 清单未指定时按 order 轮换，仿快捷指令彩色底增加视觉差异。
+    let style: String?
 
-    enum CodingKeys: String, CodingKey { case id, name, detail, category, icon, url, order }
+    enum CodingKeys: String, CodingKey { case id, name, detail, category, icon, url, order, style }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         name = try c.decode(String.self, forKey: .name)
@@ -478,6 +603,25 @@ struct ShortcutCard: Codable, Identifiable, Hashable {
         category = try c.decodeIfPresent(String.self, forKey: .category)
         icon = try c.decodeIfPresent(String.self, forKey: .icon)
         order = try c.decodeIfPresent(Int.self, forKey: .order)
+        style = try c.decodeIfPresent(String.self, forKey: .style)
+    }
+
+    var cardColor: Color {
+        let palette: [Color] = [.blue, .purple, .green, .orange,
+                                .pink, .teal, .red, .indigo]
+        switch style?.lowercased() {
+        case "blue": return .blue
+        case "purple": return .purple
+        case "green": return .green
+        case "orange": return .orange
+        case "pink": return .pink
+        case "teal": return .teal
+        case "red": return .red
+        case "indigo": return .indigo
+        default:
+            let index = max(0, (order ?? 1) - 1) % palette.count
+            return palette[index]
+        }
     }
 }
 
@@ -519,7 +663,14 @@ final class ShortcutCenterStore: ObservableObject {
             loadError = nil
             let fresh = cards.filter { !seenIDs.contains($0.id) }
             newCount = fresh.count
-            if let first = fresh.first {
+            if let first = fresh.first,
+               AppSettings.shared.notifyShortcutCardEnabled {
+                NotificationManager.notifyInfo(
+                    title: "快捷指令中心有新指令",
+                    body: fresh.count > 1
+                        ? "新增 \(fresh.count) 条指令，去设置 → 快捷指令中心一键添加。"
+                        : "新增「\(first.name)」，去设置 → 快捷指令中心一键添加。",
+                    tab: 4)
                 PetManager.shared.showBubble(
                     fresh.count > 1
                         ? "快捷指令中心有 \(fresh.count) 条新指令，去设置里看看～"
@@ -561,8 +712,9 @@ struct ShortcutCenterView: View {
                             HStack(spacing: 12) {
                                 Image(systemName: card.icon ?? "bolt.fill")
                                     .font(.title3)
+                                    .foregroundStyle(.white)
                                     .frame(width: 36, height: 36)
-                                    .background(Color.accentColor.opacity(0.15),
+                                    .background(card.cardColor.gradient,
                                                 in: RoundedRectangle(cornerRadius: 9))
                                 VStack(alignment: .leading, spacing: 3) {
                                     HStack(spacing: 6) {
@@ -586,6 +738,7 @@ struct ShortcutCenterView: View {
                             }
                         }
                         .buttonStyle(.plain)
+                        .listRowBackground(card.cardColor.opacity(0.12))
                     }
                 }
             }
@@ -603,7 +756,11 @@ struct ShortcutCenterView: View {
 struct GetipaShortcuts: AppShortcutsProvider {
     static var appShortcuts: [AppShortcut] {
         AppShortcut(
-            intent: RefreshUpdatesIntent(),
+            intent: {
+                var intent = RefreshUpdatesIntent()
+                intent.silent = false
+                return intent
+            }(),
             phrases: [
                 "用 \(.applicationName) 检查更新",
                 "\(.applicationName) 有更新吗",

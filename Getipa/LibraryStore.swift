@@ -11,6 +11,16 @@ final class LibraryStore: ObservableObject {
     @Published private(set) var tracked: [TrackedItem] = []
     @Published private(set) var isCheckingUpdates = false
     @Published var lastCheckMessage: String?
+    /// 最近一次检查结果（v1.4.7）：供快捷指令如实播报失败/限流/无监控，
+    /// 不再把检查失败误报成「无更新」。
+    struct CheckOutcome {
+        enum State { case completed, alreadyChecking, noMonitored }
+        var state: State = .completed
+        var failedCount = 0
+        var rateLimitResetAt: Date?
+        var message = ""
+    }
+    private(set) var lastCheckOutcome = CheckOutcome()
 
     private let api = GitHubAPI.shared
 
@@ -621,11 +631,16 @@ final class LibraryStore: ObservableObject {
     /// 检查/切换通道后），但仍带 ETag 条件请求；启动与后台检查走缓存。
     @discardableResult
     func checkForUpdates(notify: Bool = true, forceRefresh: Bool = false) async -> Int {
-        guard !isCheckingUpdates else { return 0 }
+        guard !isCheckingUpdates else {
+            lastCheckOutcome = CheckOutcome(state: .alreadyChecking,
+                message: "正在检查更新中，请稍后再看结果。")
+            return 0
+        }
         guard !monitoredItems.isEmpty else {
             lastCheckMessage = tracked.isEmpty
                 ? "暂无被监控的项目，下载或收藏后会自动监控更新。"
                 : "暂无被监控的项目（收藏均已取消监控，可在「收藏」段恢复监控）。"
+            lastCheckOutcome = CheckOutcome(state: .noMonitored, message: lastCheckMessage ?? "")
             refreshBadge()
             return 0
         }
@@ -638,6 +653,7 @@ final class LibraryStore: ObservableObject {
         var sawRateLimit = false
         var atomFallbackCount = 0
         var rateLimitedFailureCount = 0
+        var failedCount = 0
 
         // 先查软件源条目、再查 GitHub 条目：GitHub 限额 break 不影响
         // 已处理完的源条目结果与通知。只检查实际监控中的项目：
@@ -722,6 +738,7 @@ final class LibraryStore: ObservableObject {
                 }
                 continue
             } catch {
+                failedCount += 1
                 continue
             }
         }
@@ -750,7 +767,14 @@ final class LibraryStore: ObservableObject {
             }
             message += "。填入 GitHub Token 可大幅提高额度。"
         }
+        if failedCount > 0 {
+            message += "另有 \(failedCount) 个项目检查失败（网络等原因），结果可能不完整。"
+        }
         lastCheckMessage = message
+        lastCheckOutcome = CheckOutcome(
+            state: .completed,
+            failedCount: failedCount + rateLimitedFailureCount,
+            rateLimitResetAt: rateLimitResetAt, message: message)
         // persistTracked 已同步角标，这里再刷一次兜底通知后的状态。
         refreshBadge()
         return newlyFound.count
@@ -846,44 +870,73 @@ enum NotificationManager {
         }
     }
 
+    /// 分类开关（v1.4.7）：默认开，未保存过按 true。
+    private static func categoryEnabled(_ key: String) -> Bool {
+        UserDefaults.standard.object(forKey: key) as? Bool ?? true
+    }
+
+    /// 前台气泡、后台通知不双响（v1.4.7）：App 前台且桌宠可用时
+    /// 只冒气泡，否则发系统通知。通知带 tab 供点击直达。
+    private static func post(title: String, body: String, tab: Int, identifier: String) {
+        Task { @MainActor in
+            if UIApplication.shared.applicationState == .active {
+                PetManager.shared.showBubble(body)
+                // 桌宠关/未装时气泡不显示，仍发通知兜底，避免无回应。
+                if PetManager.shared.isEnabled { return }
+            }
+            let content = UNMutableNotificationContent()
+            content.title = title
+            content.body = body
+            content.sound = .default
+            content.userInfo = ["tab": tab]
+            let request = UNNotificationRequest(
+                identifier: identifier, content: content, trigger: nil)
+            UNUserNotificationCenter.current().add(request, withCompletionHandler: nil)
+        }
+    }
+
+    static func authorizationStatus() async -> UNAuthorizationStatus {
+        await UNUserNotificationCenter.current().notificationSettings().authorizationStatus
+    }
+
+    /// 下载三段通知（v1.4.7）：开始/完成/失败，开关在调用方判断。
+    static func notifyDownloadStarted(assetName: String) {
+        post(title: "开始下载", body: "\(assetName) 已开始下载，可在「已下载」查看进度。",
+             tab: 2, identifier: "download-start-\(assetName)-\(Date().timeIntervalSince1970)")
+    }
+
+    static func notifyDownloadFailed(assetName: String, reason: String) {
+        post(title: "下载失败", body: "\(assetName) 下载失败：\(reason)",
+             tab: 2, identifier: "download-fail-\(assetName)-\(Date().timeIntervalSince1970)")
+    }
+
     /// 下载完成本地通知（开关在调用方判断；权限未授权时系统自动不展示）。
     static func notifyDownloadCompleted(assetName: String, checksumOK: Bool?) {
-        let content = UNMutableNotificationContent()
-        content.title = "下载完成"
-        content.body = checksumOK == false
-            ? "\(assetName) 已下载，但 SHA256 与 GitHub 记录不符，请谨慎使用。"
-            : "\(assetName) 已下载，可在「已下载」里分享或转入签名工具。"
-        content.sound = .default
-        let request = UNNotificationRequest(
-            identifier: "download-\(assetName)-\(Date().timeIntervalSince1970)",
-            content: content,
-            trigger: nil
-        )
-        UNUserNotificationCenter.current().add(request, withCompletionHandler: nil)
+        post(title: "下载完成",
+             body: checksumOK == false
+                ? "\(assetName) 已下载，但 SHA256 与 GitHub 记录不符，请谨慎使用。"
+                : "\(assetName) 已下载，可在「已下载」里分享或转入签名工具。",
+             tab: 2, identifier: "download-\(assetName)-\(Date().timeIntervalSince1970)")
     }
 
     static func notifyNoUpdates() {
-        let content = UNMutableNotificationContent()
-        content.title = "Getipa 更新检查"
-        content.body = "监控项目暂无新待更新项，全部已是最新。"
-        content.sound = .default
-        let request = UNNotificationRequest(
-            identifier: "no-updates-\(Date().timeIntervalSince1970)",
-            content: content, trigger: nil)
-        UNUserNotificationCenter.current().add(request, withCompletionHandler: nil)
+        guard categoryEnabled("notifyNoUpdateEnabled") else { return }
+        post(title: "Getipa 更新检查",
+             body: "监控项目暂无新待更新项，全部已是最新。",
+             tab: 3, identifier: "no-updates-\(Date().timeIntervalSince1970)")
     }
 
     static func notifyUpdate(item: TrackedItem) {
-        let content = UNMutableNotificationContent()
-        content.title = "Getipa 发现更新"
-        content.body = "\(item.repoFullName) 有新版本 \(item.latestTag ?? "")（当前已知 \(item.knownTag.isEmpty ? "版本未知" : item.knownTag)）\(item.latestAssetIsStale ? "，GitHub 限流中，下载直链待恢复后补全" : "，打开 Getipa 可一键转入 LCSign")。"
-        content.sound = .default
-        let request = UNNotificationRequest(
-            identifier: "update-\(item.id)-\(item.latestTag ?? "")",
-            content: content,
-            trigger: nil
-        )
-        UNUserNotificationCenter.current().add(request, withCompletionHandler: nil)
+        guard categoryEnabled("notifyUpdateEnabled") else { return }
+        post(title: "Getipa 发现更新",
+             body: "\(item.repoFullName) 有新版本 \(item.latestTag ?? "")（当前已知 \(item.knownTag.isEmpty ? "版本未知" : item.knownTag)）\(item.latestAssetIsStale ? "，GitHub 限流中，下载直链待恢复后补全" : "，打开 Getipa 可一键转入 LCSign")。",
+             tab: 3, identifier: "update-\(item.id)-\(item.latestTag ?? "")")
+    }
+
+    /// 通用回应通知（添加源结果、新卡片等，v1.4.7）。
+    static func notifyInfo(title: String, body: String, tab: Int) {
+        post(title: title, body: body, tab: tab,
+             identifier: "info-\(Date().timeIntervalSince1970)")
     }
 }
 

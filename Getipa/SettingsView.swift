@@ -33,7 +33,7 @@ struct SettingsView: View {
     @Environment(\.scenePhase) private var scenePhase
 
     static var versionText: String {
-        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.4.6"
+        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.4.7"
         let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "19"
         return "v\(version) (\(build))"
     }
@@ -74,6 +74,12 @@ struct SettingsView: View {
                             }
                         }
                     Text("开启后，下载完成时发本地通知，App 在前台时弹窗提醒；关闭后下载完成不打扰，可在「已下载」查看。通知权限未授权时只保留前台弹窗，不会反复请求权限。")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Toggle("发现更新通知", isOn: $settings.notifyUpdateEnabled)
+                    Toggle("无更新时也通知", isOn: $settings.notifyNoUpdateEnabled)
+                    Toggle("快捷指令中心新卡片通知", isOn: $settings.notifyShortcutCardEnabled)
+                    Text("事事有回应、不需要手动操作：检查、下载开始/完成/失败等结果都会通知到位，点通知直达对应页面；App 在前台时改用桌宠气泡，不重复双响。")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                     HStack {

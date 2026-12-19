@@ -196,6 +196,10 @@ final class DownloadManager: NSObject, ObservableObject {
         let job = Job(pending: pending)
         jobsByURL[originalURL] = job
         publishProgress(job: job, force: true)
+        // 下载开始通知（v1.4.7 三段回应之一，不碰下载核心逻辑）。
+        if AppSettings.shared.downloadCompleteAlertEnabled {
+            NotificationManager.notifyDownloadStarted(assetName: asset.name)
+        }
         // 脱离视图生命周期的任务：探测 Range 后决定分段或单连接。
         Task { [weak self] in
             await self?.begin(job: job)
@@ -271,7 +275,7 @@ final class DownloadManager: NSObject, ObservableObject {
 
     nonisolated private func makeRequest(url: URL) -> URLRequest {
         var request = URLRequest(url: url)
-        request.setValue("Getipa/1.4.6 (iOS)", forHTTPHeaderField: "User-Agent")
+        request.setValue("Getipa/1.4.7 (iOS)", forHTTPHeaderField: "User-Agent")
         request.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
         request.cachePolicy = .reloadIgnoringLocalCacheData
         return request
@@ -736,6 +740,10 @@ final class DownloadManager: NSObject, ObservableObject {
             try FileManager.default.moveItem(at: tempURL, to: destination)
         } catch {
             errorMessage = "保存下载文件失败：\(error.localizedDescription)"
+            if AppSettings.shared.downloadCompleteAlertEnabled {
+                NotificationManager.notifyDownloadFailed(
+                    assetName: asset.name, reason: errorMessage ?? "保存失败。")
+            }
             completionHandlers.removeValue(forKey: pending.originalURL)
             failureHandlers.removeValue(forKey: pending.originalURL)?(errorMessage ?? "保存失败。")
             return
@@ -800,6 +808,13 @@ final class DownloadManager: NSObject, ObservableObject {
         let failureHandler = failureHandlers.removeValue(forKey: job.pending.originalURL)
         if (error as NSError).code != NSURLErrorCancelled {
             errorMessage = "下载失败：\(error.localizedDescription)"
+            // 下载失败通知（v1.4.7）：此前只有 App 内 errorMessage，
+            // 后台运行时用户无从知道；取消不通知。
+            if AppSettings.shared.downloadCompleteAlertEnabled {
+                NotificationManager.notifyDownloadFailed(
+                    assetName: job.pending.asset.name,
+                    reason: error.localizedDescription)
+            }
             failureHandler?(errorMessage ?? "下载失败。")
         } else {
             failureHandler?("下载已取消。")

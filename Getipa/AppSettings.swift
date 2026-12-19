@@ -59,6 +59,16 @@ final class AppSettings: ObservableObject {
         didSet { UserDefaults.standard.set(downloadCompleteAlertEnabled,
                                            forKey: "downloadCompleteAlertEnabled") }
     }
+    /// 通知分类开关（v1.4.7，默认全开保持原行为）。
+    @Published var notifyUpdateEnabled: Bool {
+        didSet { UserDefaults.standard.set(notifyUpdateEnabled, forKey: "notifyUpdateEnabled") }
+    }
+    @Published var notifyShortcutCardEnabled: Bool {
+        didSet { UserDefaults.standard.set(notifyShortcutCardEnabled, forKey: "notifyShortcutCardEnabled") }
+    }
+    @Published var notifyNoUpdateEnabled: Bool {
+        didSet { UserDefaults.standard.set(notifyNoUpdateEnabled, forKey: "notifyNoUpdateEnabled") }
+    }
     /// 当前 tab（0 商店 1 搜索 2 已下载 3 更新 4 设置），供限额提示等直达设置页。
     @Published var selectedTab = 0
     /// 仅用于界面显示「已设置/未设置」，不回显完整 Token。
@@ -93,6 +103,9 @@ final class AppSettings: ObservableObject {
         // 默认开：未保存过时 object(forKey:) 为 nil，按 true 处理。
         downloadCompleteAlertEnabled =
             UserDefaults.standard.object(forKey: "downloadCompleteAlertEnabled") as? Bool ?? true
+        notifyUpdateEnabled = UserDefaults.standard.object(forKey: "notifyUpdateEnabled") as? Bool ?? true
+        notifyShortcutCardEnabled = UserDefaults.standard.object(forKey: "notifyShortcutCardEnabled") as? Bool ?? true
+        notifyNoUpdateEnabled = UserDefaults.standard.object(forKey: "notifyNoUpdateEnabled") as? Bool ?? true
         hasToken = KeychainStore.loadToken() != nil
     }
 
@@ -184,7 +197,7 @@ enum DisplayMirror {
                 request.setValue("no-cache", forHTTPHeaderField: "Cache-Control")
                 request.setValue("no-cache", forHTTPHeaderField: "Pragma")
             }
-            request.setValue("Getipa/1.4.6 (iOS)", forHTTPHeaderField: "User-Agent")
+            request.setValue("Getipa/1.4.7 (iOS)", forHTTPHeaderField: "User-Agent")
             do {
                 let (data, response) = try await URLSession.shared.data(for: request)
                 if let http = response as? HTTPURLResponse, http.statusCode == 200 {

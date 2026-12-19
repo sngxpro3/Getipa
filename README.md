@@ -8,7 +8,7 @@
 
 轻量版 IPA 商店客户端（iOS）：商店化浏览 GitHub Release 中带 IPA 的开源项目，支持本地下载，并可一键转入 LCSign 完成签名与安装。
 
-当前版本：**v1.5.0 (32)**。版本号在 Git tag、Xcode 工程（`MARKETING_VERSION`）、`Info.plist` 与 App 内「设置」页四处保持一致。
+当前版本：**v1.5.1 (33)**。版本号在 Git tag、Xcode 工程（`MARKETING_VERSION`）、`Info.plist` 与 App 内「设置」页四处保持一致。
 
 开发者：**公众号少年歌行pro**
 
@@ -106,6 +106,11 @@ Getipa 通过 `LSApplicationQueriesSchemes`（含 `loadcontroller`）检测 LCSi
 ## 更新日志
 
 > 维护约定：每个版本发布时在此逐项详细记录新增功能与优化（中文条目、写清用户可见的变化），便于转发与抄录；新版本条目加在最上方，历史条目不删改。
+
+### v1.5.1 (33)
+
+- **桌宠直连上游**：扩池的 186 只动漫/游戏形象改为直连条目——预览与 spritesheet 图集从 legeling/awesome-codex-pet 上游仓库 raw 拉取（走展示镜像加速），App 本地组装素材包（生成 pet.json/preview/LICENSE 署名），不在本仓库搬运素材；清单共 219 只全部可用。原有 33 只自有包不变。直连形象卡片预览自动裁图集首格显示。
+- **清单字段**：`pets.json` 新增可选 `directSpritesheet` 字段（上游图集直链），旧版 App 忽略该字段。
 
 ### v1.5.0 (32)
 

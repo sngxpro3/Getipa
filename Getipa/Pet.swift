@@ -28,9 +28,13 @@ struct PetManifestEntry: Codable, Identifiable, Hashable {
     var author: String?
     var spriteVersion: Int?
     var recommended: Int?
+    // 直连条目（v1.5.1）：图集从上游仓库 raw 拉取，App 本地组装素材包，
+    // 不在本仓库搬运素材。preview/download 字段保留给旧版 App 兜底。
+    var directSpritesheet: String?
 
-    var previewURL: String { PetManager.baseURL + preview }
-    var downloadURL: String { PetManager.baseURL + download }
+    var isDirect: Bool { directSpritesheet != nil }
+    var previewURL: String { directSpritesheet ?? (PetManager.baseURL + preview) }
+    var downloadURL: String { directSpritesheet ?? (PetManager.baseURL + download) }
     var categoryName: String { category ?? "原创" }
     var workName: String { work ?? "原创" }
     var vendorName: String { vendor ?? "社区" }
@@ -240,6 +244,15 @@ final class PetManager: ObservableObject {
         downloadError = nil
         defer { downloadingID = nil }
         do {
+            if entry.isDirect {
+                try await downloadDirect(entry)
+                refreshInstalled()
+                if selectedID == entry.id {
+                    loadMetaAndFrames(action: "idle")
+                    showBubbleIfNeeded()
+                }
+                return
+            }
             // 素材包走展示镜像候选（镜像优先、直连兜底），不占下载模块。
             var zipData: Data?
             var lastError: Error = URLError(.badServerResponse)
@@ -275,6 +288,95 @@ final class PetManager: ObservableObject {
                 downloadError = "「\(entry.name)」下载失败，请检查网络后重试。"
             }
         }
+    }
+
+    /// 直连条目：从上游 raw 拉 spritesheet（镜像候选），本地组装素材包。
+    private func downloadDirect(_ entry: PetManifestEntry) async throws {
+        guard let sheetURL = entry.directSpritesheet else {
+            throw URLError(.badURL)
+        }
+        var sheetData: Data?
+        var lastError: Error = URLError(.badServerResponse)
+        for candidate in DisplayMirror.candidates(for: sheetURL) {
+            guard let url = URL(string: candidate) else { continue }
+            var request = URLRequest(url: url)
+            request.timeoutInterval = 60
+            request.cachePolicy = .reloadIgnoringLocalCacheData
+            do {
+                let (data, response) = try await URLSession.shared
+                    .data(for: request)
+                if let http = response as? HTTPURLResponse,
+                   http.statusCode == 200, data.count > 10_000,
+                   UIImage(data: data) != nil {
+                    sheetData = data
+                    break
+                }
+                lastError = URLError(.badServerResponse)
+            } catch {
+                lastError = error
+            }
+        }
+        guard let sheetData else { throw lastError }
+        try await Self.installDirect(entry: entry, sheetData: sheetData)
+    }
+
+    /// 本地组装直连素材包：spritesheet + 生成 pet.json/preview.png/LICENSE.txt。
+    private nonisolated static func installDirect(
+        entry: PetManifestEntry, sheetData: Data) async throws {
+        try await Task.detached(priority: .utility) {
+            guard let sheet = UIImage(data: sheetData),
+                  let cg = sheet.cgImage,
+                  cg.width == 1536,
+                  cg.height == 1872 || cg.height == 2288 else {
+                throw URLError(.cannotDecodeContentData)
+            }
+            let fm = FileManager.default
+            let dest = directory(for: entry.id)
+            let staging = petsDirectory.appendingPathComponent(
+                ".\(entry.id)-staging", isDirectory: true)
+            try? fm.removeItem(at: staging)
+            try fm.createDirectory(at: staging, withIntermediateDirectories: true)
+            let isPNG = (entry.directSpritesheet ?? "").hasSuffix(".png")
+            let sheetName = isPNG ? "spritesheet.png" : "spritesheet.webp"
+            try sheetData.write(
+                to: staging.appendingPathComponent(sheetName),
+                options: [.atomic])
+            let meta: [String: Any] = [
+                "id": entry.id, "name": entry.name,
+                "version": entry.version, "type": "atlas",
+                "spriteVersion": entry.spriteVersion ?? (cg.height == 2288 ? 2 : 1),
+                "spritesheet": sheetName,
+                "cellWidth": 192, "cellHeight": 208,
+                "credit": entry.credit ?? "",
+            ]
+            let metaData = try JSONSerialization.data(
+                withJSONObject: meta, options: [.prettyPrinted, .sortedKeys])
+            try metaData.write(
+                to: staging.appendingPathComponent("pet.json"),
+                options: [.atomic])
+            // preview：裁 idle 首格放大到 384×416。
+            if let cell = cg.cropping(to: CGRect(
+                    x: 0, y: 0, width: 192, height: 208)) {
+                let renderer = UIGraphicsImageRenderer(
+                    size: CGSize(width: 384, height: 416))
+                let preview = renderer.image { _ in
+                    UIImage(cgImage: cell).draw(
+                        in: CGRect(x: 0, y: 0, width: 384, height: 416))
+                }
+                if let png = preview.pngData() {
+                    try png.write(
+                        to: staging.appendingPathComponent("preview.png"),
+                        options: [.atomic])
+                }
+            }
+            let license = (entry.credit ?? "")
+                + "\n来源：\(entry.directSpritesheet ?? "")\n"
+            try license.write(
+                to: staging.appendingPathComponent("LICENSE.txt"),
+                atomically: true, encoding: .utf8)
+            try? fm.removeItem(at: dest)
+            try fm.moveItem(at: staging, to: dest)
+        }.value
     }
 
     /// 默认形象首启下载失败：1/5/15 分钟静默退避，不弹窗。
@@ -1196,7 +1298,7 @@ struct PetSettingsView: View {
         let installed = pet.installedVersions[entry.id] != nil
         let isCurrent = pet.selectedID == entry.id && pet.isEnabled
         VStack(alignment: .leading, spacing: 6) {
-            PetPreviewImage(urlString: entry.previewURL)
+            PetPreviewImage(urlString: entry.previewURL, cropCell: entry.isDirect)
                 .frame(height: 110)
                 .frame(maxWidth: .infinity)
             HStack(spacing: 6) {
@@ -1238,7 +1340,7 @@ private struct PetDetailView: View {
         let isCurrent = pet.selectedID == entry.id && pet.isEnabled
         List {
             Section {
-                PetPreviewImage(urlString: entry.previewURL)
+                PetPreviewImage(urlString: entry.previewURL, cropCell: entry.isDirect)
                     .frame(height: 220)
                     .frame(maxWidth: .infinity)
                 if let persona = entry.persona {
@@ -1327,6 +1429,8 @@ private struct PetDetailView: View {
 /// 预览图：远程清单免下载获取，走展示加速镜像 + URLCache 缓存。
 private struct PetPreviewImage: View {
     let urlString: String
+    /// 直连条目预览图是整张图集，只显示 idle 首格（192×208 / 1536 宽）。
+    var cropCell: Bool = false
     @State private var image: UIImage?
 
     var body: some View {
@@ -1353,7 +1457,14 @@ private struct PetPreviewImage: View {
                    let http = response as? HTTPURLResponse,
                    http.statusCode == 200,
                    let loaded = UIImage(data: data) {
-                    image = loaded
+                    if cropCell, let cg = loaded.cgImage,
+                       cg.width == 1536,
+                       let cell = cg.cropping(to: CGRect(
+                           x: 0, y: 0, width: 192, height: 208)) {
+                        image = UIImage(cgImage: cell)
+                    } else {
+                        image = loaded
+                    }
                     return
                 }
             }

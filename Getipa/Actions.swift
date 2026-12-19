@@ -91,11 +91,10 @@ final class ActionRouter: ObservableObject {
     func handle(url: URL) {
         guard url.scheme?.lowercased() == "getipa" else { return }
         let host = (url.host ?? "").lowercased()
-        let query = Dictionary(uniqueKeysWithValues:
-            (URLComponents(url: url, resolvingAgainstBaseURL: false)?
-                .queryItems ?? []).compactMap { item in
-                item.value.map { (item.name, $0) }
-            })
+        var query: [String: String] = [:]
+        for item in URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? [] {
+            if let value = item.value { query[item.name] = value }
+        }
         switch host {
         case "open":
             switch query["tab"]?.lowercased() {

@@ -136,6 +136,9 @@
 > 🐾 **219 只悬浮桌宠陪你用全程**
 > 商店自选 · 全部动作 · 自主行为 · 不挡操作
 
+<p  align="center"><img  src="docs/pet-store-1.jpg"  width="260"  alt="pet-store-1">  <img  src="docs/pet-store-2.jpg"  width="260"  alt="pet-store-2"></p>
+
+
 | 项目 | 内容 |
 |---|---|
 | 🐾 形象总数 | **219 只** |

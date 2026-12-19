@@ -132,12 +132,11 @@ final class ActionRouter: ObservableObject {
 
 // MARK: - 快捷指令（App Intents，iOS 16+）
 
-@MainActor
 struct CheckAllUpdatesIntent: AppIntent {
     static var title: LocalizedStringResource = "读取待更新名单"
     static var description = IntentDescription("只读本地已知结果，返回待更新数量、名单与仓库地址列表（可遍历逐个自动下载），不联网。")
     func perform() async throws -> some IntentResult & ProvidesDialog & ReturnsValue<[String]> {
-        let updates = LibraryStore.shared.updatesAvailable
+        let updates = await MainActor.run { LibraryStore.shared.updatesAvailable }
         // 返回值：待更新项目的仓库地址列表（owner/repo），
         // 快捷指令可「重复」遍历逐个调用「下载项目最新 IPA」自动下载。
         let repos = updates.map(\.repoFullName).filter { RepoRefParser.parse($0) != nil }
@@ -568,8 +567,20 @@ struct GetipaShortcuts: AppShortcutsProvider {
     static var appShortcuts: [AppShortcut] {
         AppShortcut(
             intent: RefreshUpdatesIntent(),
-            phrases: ["Check updates in \(.applicationName)"],
+            phrases: [
+                "用 \(.applicationName) 检查更新",
+                "\(.applicationName) 有更新吗",
+                "检查 \(.applicationName) 监控项目更新",
+            ],
             shortTitle: "检查更新",
             systemImageName: "arrow.triangle.2.circlepath")
+        AppShortcut(
+            intent: CheckAllUpdatesIntent(),
+            phrases: [
+                "\(.applicationName) 待更新名单",
+                "用 \(.applicationName) 读待更新名单",
+            ],
+            shortTitle: "待更新名单",
+            systemImageName: "list.bullet")
     }
 }

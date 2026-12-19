@@ -4,6 +4,7 @@
 <dict>
 	<key>com.apple.security.application-groups</key>
 	<array>
+		<string>group.8e0bc870a21520b9.1</string>
 		<string>group.com.sngx.getipa</string>
 	</array>
 </dict>

@@ -20,7 +20,12 @@ enum ShareBatchLimits {
 }
 
 enum ShareGroup {
-    static let identifier = "group.com.sngx.getipa"
+    /// v1.5.5 改用描述文件预置组名（此前 group.com.sngx.getipa 不在
+    /// sngx 描述文件内被剥离，文件导入降级）；旧组保留双扫描，
+    /// 改组名前点「稍后」的待处理批次不丢失。扩展只写新组。
+    static let identifier = "group.8e0bc870a21520b9.1"
+    static let legacyIdentifier = "group.com.sngx.getipa"
+    static let identifiers = [identifier, legacyIdentifier]
 
     /// 容器探测全部静默：读不到返回 nil，绝不崩溃/卡启动（降级防线）。
     static var containerURL: URL? {
@@ -32,9 +37,26 @@ enum ShareGroup {
         containerURL?.appendingPathComponent("ShareInbox", isDirectory: true)
     }
 
+    /// 新旧两组的收件箱（双扫描用）；无权限的组静默跳过。
+    static var inboxURLs: [URL] {
+        identifiers.compactMap {
+            FileManager.default.containerURL(
+                forSecurityApplicationGroupIdentifier: $0)?
+                .appendingPathComponent("ShareInbox", isDirectory: true)
+        }
+    }
+
     static func batchDirectory(id: String) -> URL? {
         // batch id 只允许 UUID 形态，防路径穿越。
         guard UUID(uuidString: id) != nil else { return nil }
+        // 优先已存在的批次目录（旧组待处理批次也能读到），否则新组。
+        for inbox in inboxURLs {
+            let dir = inbox.appendingPathComponent(id, isDirectory: true)
+            if FileManager.default.fileExists(
+                atPath: dir.appendingPathComponent("manifest.json").path) {
+                return dir
+            }
+        }
         return inboxURL?.appendingPathComponent(id, isDirectory: true)
     }
 }

@@ -17,6 +17,10 @@ final class ActionRouter: ObservableObject {
     @Published var confirmAddSourceURL: String?
     @Published var confirmDownload: (url: String, name: String)?
     @Published var message: String?
+    /// 待消费的准确分段导航意图（v1.5.5 分享结果页去向按钮）：
+    /// 更新页收藏段 / 软件源页自定义源段，只切 tab 会停在上次分段。
+    @Published var pendingUpdatesFavorites = false
+    @Published var pendingCustomSources = false
 
     private init() {}
 
@@ -27,6 +31,18 @@ final class ActionRouter: ObservableObject {
     func openStore(track: StoreViewModel.Track) {
         pendingStoreTrack = track
         openTab(0)
+    }
+
+    func openFavorites() {
+        pendingUpdatesFavorites = true
+        openTab(3)
+    }
+
+    func openDownloads() { openTab(2) }
+
+    func openCustomSources() {
+        pendingCustomSources = true
+        openStore(track: .sources)
     }
 
     func search(_ query: String) {

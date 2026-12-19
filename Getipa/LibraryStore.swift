@@ -249,6 +249,74 @@ final class LibraryStore: ObservableObject {
         }
     }
 
+    /// 只加入收藏监控（v1.5.5 分享批量/单条）：幂等，绝不复用
+    /// toggleFavorite 的开关语义——已收藏再调用不会误取消。
+    /// 已收藏但暂停/取消监控的恢复监控；已有条目不推进 knownTag，
+    /// 不吞待更新提醒；新建条目先联网验证仓库与 IPA 资产，
+    /// knownTag 以最新 Release 登记（收藏当下不提示现有最新版，
+    /// 只监控以后版本）。返回结果文案供分享结果页逐条展示。
+    func addFavoriteOnly(owner: String, repo: String) async throws -> String {
+        let key = "\(owner)/\(repo)".lowercased()
+        if let index = tracked.firstIndex(where: { $0.id == key }) {
+            let wasFavorite = tracked[index].isFavorite
+            let wasActivelyMonitored = tracked[index].isActivelyMonitored
+            tracked[index].isFavorite = true
+            restoreMonitoring(at: index)
+            persistTracked()
+            NotificationManager.requestAuthorizationIfNeeded()
+            if tracked[index].isSelf {
+                return "已加入收藏（Getipa 本来就是默认监控），去向：更新页「收藏」段；后续可在收藏段打开详情、下载最新 IPA、查看更新。"
+            }
+            if wasFavorite && wasActivelyMonitored {
+                return "此前已在收藏监控中，未重复添加、未取消。去向：更新页「收藏」段；后续可打开详情、下载最新 IPA、查看更新。"
+            }
+            if wasFavorite {
+                return "已在收藏中，已恢复监控（此前暂停/取消监控）。去向：更新页「收藏」段；后续可打开详情、下载最新 IPA、查看更新。"
+            }
+            return "已加入收藏并监控更新。去向：更新页「收藏」段；后续可打开详情、下载最新 IPA、查看更新。"
+        }
+        let repository = try await api.repository(owner: owner, repo: repo)
+        guard let item = try await api.verifiedStoreItem(
+            repo: repository, channel: AppSettings.shared.defaultChannel) else {
+            throw FavoriteAddError.noIPA(repository.fullName)
+        }
+        // 联网期间可能已被其他入口加入：再查一次保持幂等。
+        if tracked.contains(where: { $0.id == key }) {
+            return try await addFavoriteOnly(owner: owner, repo: repo)
+        }
+        upsertTracked(owner: item.repo.ownerLogin, repo: item.repo.repoName,
+                      repoFullName: item.repo.fullName,
+                      avatarURL: item.repo.owner.avatarURL,
+                      knownTag: item.release.tagName,
+                      assetName: item.primaryAsset?.name,
+                      digest: item.primaryAsset?.sha256Hex,
+                      favorite: true)
+        NotificationManager.requestAuthorizationIfNeeded()
+        return "已加入收藏并监控更新（以当前最新版 \(item.release.tagName) 为已知版本，以后有新版才提醒）。去向：更新页「收藏」段；后续可打开详情、下载最新 IPA、查看更新，或转入 LCSign。"
+    }
+
+    enum FavoriteAddError: LocalizedError {
+        case noIPA(String)
+        var errorDescription: String? {
+            switch self {
+            case .noIPA(let name):
+                return "\(name) 的最新 Release 没有 IPA 资产，未加入收藏。"
+            }
+        }
+    }
+
+    /// 更新下载校验失败/自身未安装时回滚 known 版本（v1.5.5）：
+    /// 下载登记会推进 knownTag，校验不符或 Getipa 自身尚未安装新版时
+    /// 必须恢复，待更新提醒不能被吞。
+    func restoreKnownVersion(itemID: String, knownTag: String,
+                             knownAssetName: String?, knownDigest: String?) {
+        guard let index = tracked.firstIndex(where: { $0.id == itemID }) else { return }
+        tracked[index].knownTag = knownTag
+        tracked[index].knownAssetName = knownAssetName
+        tracked[index].knownDigest = knownDigest
+        persistTracked()
+    }
+
     /// 收藏状态变更的统一规则（详情页 toggleFavorite 与收藏段 setFavorite 共用）：
     /// - 重新收藏：恢复监控（此前取消监控/暂停的，一并恢复实际检查）；
     /// - 取消收藏且未下载、非自身：条目再无保留理由，移除；

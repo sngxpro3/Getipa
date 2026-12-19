@@ -342,4 +342,21 @@ final class GetipaTests: XCTestCase {
             urlString: "https://example.com/apps.json").action {
         } else { XCTFail("JSON 应预览加源") }
     }
+
+    func testShareGroupRenamedWithLegacyDualScan() {
+        XCTAssertEqual(ShareGroup.identifier, "group.8e0bc870a21520b9.1")
+        XCTAssertEqual(ShareGroup.legacyIdentifier, "group.com.sngx.getipa")
+        XCTAssertEqual(ShareGroup.identifiers.count, 2)
+    }
+
+    @MainActor
+    func testShareResultDestinationsFromActualResults() {
+        let manifest = ShareBatchManifest(items: [
+            ShareRawItem(kind: .url, value: "https://github.com/o/r")])
+        let model = ShareBatchViewModel(
+            presentation: ShareBatchPresentation(
+                id: manifest.id, manifest: manifest, directory: nil))
+        XCTAssertTrue(model.resultDestinations.isEmpty)
+        XCTAssertEqual(model.failureCount, 0)
+    }
 }

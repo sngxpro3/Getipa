@@ -16,6 +16,7 @@ enum ShareEntryGroup: String, CaseIterable {
     case importFile = "导入文件"
     case addSource = "添加软件源"
     case download = "下载直链"
+    case favoriteRepo = "加入收藏监控"
     case openProject = "打开项目"
     case unsupported = "不支持"
 }
@@ -25,6 +26,7 @@ enum ShareEntryAction: Hashable {
     case addSource(urlString: String)
     case download(urlString: String, fileName: String)
     case openRepo(owner: String, repo: String)
+    case favoriteRepo(owner: String, repo: String)
     case search(query: String)
     case openLink(urlString: String)
     case unsupported(reason: String)
@@ -34,6 +36,7 @@ enum ShareEntryAction: Hashable {
         case .importFile: return .importFile
         case .addSource: return .addSource
         case .download: return .download
+        case .favoriteRepo: return .favoriteRepo
         case .openRepo, .search, .openLink: return .openProject
         case .unsupported: return .unsupported
         }
@@ -44,7 +47,7 @@ enum ShareEntryAction: Hashable {
         case .importFile(let path, _): return "file:\(path)"
         case .addSource(let url): return "source:\(url.lowercased())"
         case .download(let url, _): return "download:\(url.lowercased())"
-        case .openRepo(let owner, let repo):
+        case .openRepo(let owner, let repo), .favoriteRepo(let owner, let repo):
             return "repo:\(owner.lowercased())/\(repo.lowercased())"
         case .search(let query): return "search:\(query.lowercased())"
         case .openLink(let url): return "link:\(url.lowercased())"
@@ -62,12 +65,32 @@ struct ShareEntry: Identifiable {
     /// 软件源预览结果（串行嗅探后填入），执行添加时直接用，不重复请求。
     var previewedSource: SoftwareSource?
     var previewNote: String?
+    /// 来源标注（TXT/MD 文件名等），结果页逐条归属展示。
+    var sourceLabel: String?
 
     var group: ShareEntryGroup { action.group }
     var isSelectable: Bool {
         if case .unsupported = action { return false }
         return true
     }
+}
+
+/// 结构化处理结果（v1.5.5）：逐条记录实际去向/失败原因，
+/// 结果页动态按钮只认实际结果，不从所选项推导。
+struct ShareResultItem: Identifiable {
+    enum Destination: String, CaseIterable {
+        case favorites = "去收藏页查看"
+        case downloads = "去已下载查看"
+        case customSources = "去自定义源管理查看"
+    }
+    enum Status { case success, skipped, failed }
+    let id = UUID()
+    var title: String
+    var detail: String
+    var status: Status
+    var destination: Destination?
+    /// 导航类结果（搜索/打开链接）保留的入口条目。
+    var navigationEntry: ShareEntry?
 }
 
 // MARK: - 分类（主 App 唯一实现）
@@ -265,10 +288,13 @@ final class ShareImportManager: ObservableObject {
     /// 启动/回前台扫描待处理批次：半成品过期清理，
     /// 完整批次提示处理（稍后过的当天不重复打扰）。
     func scanPendingBatches() {
-        guard let inbox = ShareGroup.inboxURL,
-              let dirs = try? FileManager.default.contentsOfDirectory(
-                at: inbox, includingPropertiesForKeys: [.contentModificationDateKey])
-        else { return }
+        // 双扫描新旧两组（v1.5.5 改组名，旧组待处理批次不丢失）。
+        let dirs = ShareGroup.inboxURLs.flatMap { inbox in
+            (try? FileManager.default.contentsOfDirectory(
+                at: inbox,
+                includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
+        }
+        guard !dirs.isEmpty else { return }
         let snoozed = UserDefaults.standard
             .dictionary(forKey: snoozeKey) as? [String: Double] ?? [:]
         var pending: [(Date, ShareBatchPresentation)] = []
@@ -295,7 +321,9 @@ final class ShareImportManager: ObservableObject {
                                                    manifest: manifest,
                                                    directory: dir)))
         }
-        for (_, presentation) in pending.sorted(by: { $0.0 < $1.0 }) {
+        var seenIDs = Set<String>()
+        for (_, presentation) in pending.sorted(by: { $0.0 < $1.0 })
+        where seenIDs.insert(presentation.id).inserted {
             present(manifest: presentation.manifest,
                     directory: presentation.directory)
         }
@@ -351,8 +379,8 @@ final class ShareBatchViewModel: ObservableObject {
     @Published var phase: Phase = .preparing
     @Published var preparingText = "正在识别分享内容…"
     @Published var entries: [ShareEntry] = []
-    @Published var results: [String] = []
-    @Published var failureCount = 0
+    @Published var results: [ShareResultItem] = []
+    var failureCount: Int { results.filter { $0.status == .failed }.count }
 
     let presentation: ShareBatchPresentation
     private var didPrepare = false
@@ -381,6 +409,18 @@ final class ShareBatchViewModel: ObservableObject {
         entries = expanded.filter { entry in
             if case .unsupported = entry.action { return true }
             return seen.insert(entry.action.dedupeKey).inserted
+        }
+        // 多项批量：仓库改为加入收藏监控（逐个打开详情会互相覆盖、
+        // 其余项目消失）；单条仓库保留打开详情/加入收藏二选一。
+        if entries.filter({ $0.isSelectable }).count > 1 {
+            for index in entries.indices {
+                if case .openRepo(let owner, let repo) = entries[index].action {
+                    entries[index].action = .favoriteRepo(owner: owner, repo: repo)
+                    entries[index].title = "加入收藏监控 \(owner)/\(repo)"
+                    entries[index].detail =
+                        "去向：更新页「收藏」段并监控更新；后续可打开详情、下载最新 IPA、查看更新"
+                }
+            }
         }
         // 软件源串行预览嗅探（防批量网络放大/源站限流）：
         // 预览到应用才允许添加，嗅探不到标不支持。
@@ -442,7 +482,7 @@ final class ShareBatchViewModel: ObservableObject {
                                         fileName: item.value),
                     title: "导入 \(item.value)",
                     detail: "转入「已下载」并标记外部导入",
-                    isSelected: true)]
+                    isSelected: true, sourceLabel: item.value)]
             }
             if ext == "txt" || ext == "md" {
                 return expandTextFile(item)
@@ -477,8 +517,10 @@ final class ShareBatchViewModel: ObservableObject {
             return [ShareClassifierMain.unsupported(
                 title: item.value, reason: "文件中未找到可处理链接")]
         }
-        var entries = extracted.links.map {
-            ShareClassifierMain.classify(urlString: $0)
+        var entries = extracted.links.map { link -> ShareEntry in
+            var entry = ShareClassifierMain.classify(urlString: link)
+            entry.sourceLabel = "\(item.value) 提取的链接"
+            return entry
         }
         if extracted.truncated > 0 {
             entries.append(ShareClassifierMain.unsupported(
@@ -501,27 +543,40 @@ final class ShareBatchViewModel: ObservableObject {
         }
     }
 
-    /// 执行所选：逐项处理、汇总回应；失败保留批次目录可重试
-    /// （成功项靠哈希/源地址/下载去重，重跑不重复）。
+    /// 执行所选：逐项处理、结构化汇总（未选/不支持也逐条写清）；
+    /// 失败保留批次目录可重试，成功项靠哈希/源地址/下载记录/
+    /// 只加入收藏幂等，重跑不重复、不误取消。
     func execute() async {
         phase = .executing
         results = []
-        failureCount = 0
-        let selected = entries.filter { $0.isSelected && $0.isSelectable }
-        for entry in selected {
+        for entry in entries {
+            if case .unsupported(let reason) = entry.action {
+                results.append(ShareResultItem(
+                    title: displayTitle(entry), detail: "不支持，已跳过：\(reason)",
+                    status: .skipped, destination: nil, navigationEntry: nil))
+                continue
+            }
+            guard entry.isSelected else {
+                results.append(ShareResultItem(
+                    title: displayTitle(entry), detail: "未勾选，未处理。",
+                    status: .skipped, destination: nil, navigationEntry: nil))
+                continue
+            }
             switch entry.action {
             case .importFile(let relativePath, let fileName):
-                importFile(relativePath: relativePath, fileName: fileName)
+                importFile(entry, relativePath: relativePath, fileName: fileName)
             case .addSource:
                 addSource(entry)
             case .download(let urlString, let fileName):
-                startDownload(urlString: urlString, fileName: fileName)
-            case .openRepo(let owner, let repo):
-                results.append("项目 \(owner)/\(repo)：在下方点开详情")
-            case .search(let query):
-                results.append("搜索「\(query)」：在下方点开")
-            case .openLink:
-                results.append("Getipa 链接：在下方点开")
+                startDownload(entry, urlString: urlString, fileName: fileName)
+            case .favoriteRepo(let owner, let repo):
+                await favoriteRepo(entry, owner: owner, repo: repo)
+            case .openRepo, .search, .openLink:
+                results.append(ShareResultItem(
+                    title: displayTitle(entry),
+                    detail: "点下方入口打开；打开后可查看详情/搜索结果。",
+                    status: .success, destination: nil,
+                    navigationEntry: entry))
             case .unsupported:
                 break
             }
@@ -530,34 +585,66 @@ final class ShareBatchViewModel: ObservableObject {
             try? FileManager.default.removeItem(at: directory)
         }
         phase = .summary
+        let successCount = results.filter { $0.status == .success }.count
         let summary = failureCount == 0
-            ? "分享处理完成，共 \(selected.count) 项。"
-            : "分享处理完成，\(failureCount) 项失败已保留，可稍后重试。"
+            ? "分享处理完成，成功 \(successCount) 项。"
+            : "分享处理完成，成功 \(successCount) 项，\(failureCount) 项失败已保留，可稍后重试。"
         NotificationManager.notifyInfo(title: "分享处理完成",
                                        body: summary, tab: 2)
     }
 
-    private func importFile(relativePath: String, fileName: String) {
+    private func displayTitle(_ entry: ShareEntry) -> String {
+        if let label = entry.sourceLabel, !entry.title.contains(label) {
+            return "\(label)：\(entry.title)"
+        }
+        return entry.title
+    }
+
+    private func appendResult(_ entry: ShareEntry, detail: String,
+                              status: ShareResultItem.Status,
+                              destination: ShareResultItem.Destination?) {
+        results.append(ShareResultItem(
+            title: displayTitle(entry), detail: detail, status: status,
+            destination: destination, navigationEntry: nil))
+    }
+
+    private func favoriteRepo(_ entry: ShareEntry,
+                              owner: String, repo: String) async {
+        do {
+            let message = try await LibraryStore.shared
+                .addFavoriteOnly(owner: owner, repo: repo)
+            appendResult(entry, detail: message, status: .success,
+                         destination: .favorites)
+        } catch {
+            appendResult(entry,
+                         detail: "加入收藏失败：\(error.localizedDescription)批次已保留，可稍后重试。",
+                         status: .failed, destination: nil)
+        }
+    }
+
+    private func importFile(_ entry: ShareEntry, relativePath: String,
+                            fileName: String) {
         guard let directory = presentation.directory else {
-            failureCount += 1
-            results.append("\(fileName)：导入失败（无批次目录）")
+            appendResult(entry, detail: "导入失败（无批次目录），批次已保留可重试。",
+                         status: .failed, destination: nil)
             return
         }
         let sourceURL = directory.appendingPathComponent(relativePath)
-        // 相对路径只允许批次内 files/ 下，防清单被篡改穿越。
         guard relativePath.hasPrefix("files/"),
               !relativePath.contains("..") else {
-            failureCount += 1
-            results.append("\(fileName)：导入失败（路径不合法）")
+            appendResult(entry, detail: "导入失败（路径不合法）。",
+                         status: .failed, destination: nil)
             return
         }
         guard let sha256 = DownloadManager.sha256Hex(ofFileAt: sourceURL) else {
-            failureCount += 1
-            results.append("\(fileName)：导入失败（文件读取失败）")
+            appendResult(entry, detail: "导入失败（文件读取失败），批次已保留可重试。",
+                         status: .failed, destination: nil)
             return
         }
         if LibraryStore.shared.downloads.contains(where: { $0.sha256 == sha256 }) {
-            results.append("\(fileName)：已存在相同文件，跳过")
+            appendResult(entry,
+                         detail: "已存在相同文件，跳过导入。去向：「已下载」页；下一步可转入 LCSign 签名安装，或分享/删除。",
+                         status: .skipped, destination: .downloads)
             return
         }
         let safeName = ShareTextTools.sanitizedFileName(fileName)
@@ -565,8 +652,9 @@ final class ShareBatchViewModel: ObservableObject {
         do {
             try FileManager.default.copyItem(at: sourceURL, to: destination)
         } catch {
-            failureCount += 1
-            results.append("\(fileName)：导入失败（\(error.localizedDescription)）")
+            appendResult(entry,
+                         detail: "导入失败（\(error.localizedDescription)），批次已保留可重试。",
+                         status: .failed, destination: nil)
             return
         }
         let size = (try? FileManager.default.attributesOfItem(
@@ -579,7 +667,9 @@ final class ShareBatchViewModel: ObservableObject {
             downloadURL: "", downloadedAt: Date(), avatarURL: nil,
             originKind: DownloadedItem.externalImportOrigin)
         LibraryStore.shared.addExternalImport(record)
-        results.append("\(fileName)：已转入「已下载」（外部导入）")
+        appendResult(entry,
+                     detail: "已外部导入。去向：「已下载」页（标记外部导入）；下一步在已下载页点它可转入 LCSign 签名安装，或分享/删除。",
+                     status: .success, destination: .downloads)
     }
 
     private static func uniqueDestination(fileName: String) -> URL {
@@ -602,21 +692,36 @@ final class ShareBatchViewModel: ObservableObject {
 
     private func addSource(_ entry: ShareEntry) {
         guard let source = entry.previewedSource else {
-            failureCount += 1
-            results.append("\(entry.title)：添加失败（预览结果丢失）")
+            appendResult(entry, detail: "添加失败（预览结果丢失），批次已保留可重试。",
+                         status: .failed, destination: nil)
             return
         }
         if SourceStore.shared.contains(url: source.url) {
-            results.append("软件源「\(source.name)」：已存在，跳过")
+            appendResult(entry,
+                         detail: "软件源「\(source.name)」已存在，跳过。去向：商店「软件源」→「自定义源」段；下一步可打开源浏览应用、下载或收藏监控。",
+                         status: .skipped, destination: .customSources)
             return
         }
         SourceStore.shared.add(source)
-        results.append("软件源「\(source.name)」：已添加（含 \(source.apps.count) 个应用）")
+        appendResult(entry,
+                     detail: "软件源「\(source.name)」已添加（含 \(source.apps.count) 个应用）。去向：商店「软件源」→「自定义源」段；下一步可打开源浏览应用、下载或收藏监控。",
+                     status: .success, destination: .customSources)
     }
 
-    private func startDownload(urlString: String, fileName: String) {
+    private func startDownload(_ entry: ShareEntry, urlString: String,
+                               fileName: String) {
+        if LibraryStore.shared.downloads.contains(where: {
+            $0.downloadURL == urlString && $0.checksumOK != false
+        }) {
+            appendResult(entry,
+                         detail: "此前已下载完成，跳过重复下载。去向：「已下载」页；下一步可转入 LCSign 签名安装，或分享/删除。",
+                         status: .skipped, destination: .downloads)
+            return
+        }
         if DownloadManager.shared.isDownloading(url: urlString) {
-            results.append("\(fileName)：正在下载中，跳过")
+            appendResult(entry,
+                         detail: "正在下载中，未重复入队。去向：「已下载」页查看进度；完成后可转入 LCSign。",
+                         status: .skipped, destination: .downloads)
             return
         }
         let item = StoreItem(
@@ -632,20 +737,42 @@ final class ShareBatchViewModel: ObservableObject {
         let asset = GHAsset(id: 0, name: fileName, size: 0,
                             browserDownloadURL: urlString,
                             digest: nil, downloadCount: nil, updatedAt: nil)
-        // 只走现有下载入口，核心零改动；镜像规则由 DownloadManager 内部处理。
         DownloadManager.shared.startDownload(item: item, asset: asset)
-        results.append("\(fileName)：已开始下载，可在「已下载」查看进度")
+        appendResult(entry,
+                     detail: "已开始下载到本地（尚未完成）。去向：「已下载」页查看进度；下载完成后可转入 LCSign 签名安装，或分享/删除。",
+                     status: .success, destination: .downloads)
+    }
+
+    /// 单条仓库改走加入收藏监控后执行（与批量一致）。
+    func executeSingleFavorite() async {
+        for index in entries.indices {
+            if case .openRepo(let owner, let repo) = entries[index].action {
+                entries[index].action = .favoriteRepo(owner: owner, repo: repo)
+                entries[index].title = "加入收藏监控 \(owner)/\(repo)"
+                entries[index].isSelected = true
+            }
+        }
+        await execute()
+    }
+
+    var isSingleRepo: Bool {
+        guard entries.count == 1, let first = entries.first else { return false }
+        if case .openRepo = first.action { return true }
+        return false
+    }
+
+    /// 结果页动态去向按钮：只认实际结果（成功/已存在跳过）。
+    var resultDestinations: [ShareResultItem.Destination] {
+        ShareResultItem.Destination.allCases.filter { destination in
+            results.contains {
+                $0.destination == destination && $0.status != .failed
+            }
+        }
     }
 
     /// 汇总页导航动作（多仓库逐个点开，不同时打开多个详情）。
     var navigationEntries: [ShareEntry] {
-        entries.filter { entry in
-            guard entry.isSelected else { return false }
-            switch entry.action {
-            case .openRepo, .search, .openLink: return true
-            default: return false
-            }
-        }
+        results.compactMap { $0.navigationEntry }
     }
 
     func discardBatch() {
@@ -658,6 +785,7 @@ final class ShareBatchViewModel: ObservableObject {
 struct ShareBatchView: View {
     @StateObject private var model: ShareBatchViewModel
     @Environment(\.dismiss) private var dismiss
+    @State private var showingDiscardConfirm = false
 
     init(presentation: ShareBatchPresentation) {
         _model = StateObject(wrappedValue:
@@ -677,7 +805,11 @@ struct ShareBatchView: View {
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 case .ready, .executing:
-                    entryList
+                    if model.isSingleRepo {
+                        singleRepoPage
+                    } else {
+                        entryList
+                    }
                 case .summary:
                     summaryList
                 }
@@ -701,17 +833,19 @@ struct ShareBatchView: View {
                         }
                     }
                     ToolbarItem(placement: .confirmationAction) {
+                        if !model.isSingleRepo {
                         Button(model.selectedCount == model.selectableCount
                                ? "取消全选" : "全选") {
                             model.setAllSelected(
                                 model.selectedCount != model.selectableCount)
                         }
                         .disabled(model.selectableCount == 0)
+                        }
                     }
                 }
             }
             .safeAreaInset(edge: .bottom) {
-                if model.phase == .ready {
+                if model.phase == .ready && !model.isSingleRepo {
                     VStack(spacing: 10) {
                         Button {
                             Task { await model.execute() }
@@ -722,10 +856,14 @@ struct ShareBatchView: View {
                         .buttonStyle(.borderedProminent)
                         .controlSize(.large)
                         .disabled(model.selectedCount == 0)
-                        Button("丢弃此分享", role: .destructive) {
-                            model.discardBatch()
-                            ShareImportManager.shared.dismissCurrent(snooze: false)
-                            dismiss()
+                        HStack(spacing: 24) {
+                            Button("稍后处理（保留）") {
+                                ShareImportManager.shared.dismissCurrent(snooze: true)
+                                dismiss()
+                            }
+                            Button("放弃操作（删除批次）", role: .destructive) {
+                                showingDiscardConfirm = true
+                            }
                         }
                         .font(.caption)
                     }
@@ -734,9 +872,64 @@ struct ShareBatchView: View {
                 }
             }
         }
+        .confirmationDialog("放弃操作？", isPresented: $showingDiscardConfirm,
+                            titleVisibility: .visible) {
+            Button("放弃并删除批次", role: .destructive) {
+                model.discardBatch()
+                ShareImportManager.shared.dismissCurrent(snooze: false)
+                dismiss()
+            }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("将删除这批分享内容（含分享进来的文件），不可恢复；已处理成功的项目不受影响。只想晚点处理请选「稍后处理（保留）」。")
+        }
         .task { await model.prepare() }
         // 必须经稍后/丢弃/处理明确离开，避免滑动关闭后批次状态不清。
         .interactiveDismissDisabled(true)
+    }
+
+    /// 单条仓库：打开详情 / 加入收藏监控二选一（与批量一致），
+    /// 次按钮放弃操作语义写清。
+    private var singleRepoPage: some View {
+        VStack(spacing: 14) {
+            if let entry = model.entries.first {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(entry.title.replacingOccurrences(
+                        of: "打开项目 ", with: ""))
+                        .font(.headline)
+                    Text("GitHub 仓库。可以现在打开项目详情查看/下载，也可以加入收藏监控，以后有新版在更新页提醒。")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                Button {
+                    openNavigation(entry)
+                } label: {
+                    Text("打开项目详情").frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.large)
+                Button {
+                    Task { await model.executeSingleFavorite() }
+                } label: {
+                    Text("加入收藏监控").frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.large)
+                HStack(spacing: 24) {
+                    Button("稍后处理（保留）") {
+                        ShareImportManager.shared.dismissCurrent(snooze: true)
+                        dismiss()
+                    }
+                    Button("放弃操作（删除批次）", role: .destructive) {
+                        showingDiscardConfirm = true
+                    }
+                }
+                .font(.caption)
+            }
+            Spacer()
+        }
+        .padding()
     }
 
     private var entryList: some View {
@@ -786,11 +979,19 @@ struct ShareBatchView: View {
     private var summaryList: some View {
         List {
             Section("处理结果") {
-                ForEach(model.results, id: \.self) { result in
-                    Text(result).font(.subheadline)
+                ForEach(model.results) { result in
+                    VStack(alignment: .leading, spacing: 3) {
+                        Label(result.title, systemImage: resultIcon(result))
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(resultColor(result))
+                        Text(result.detail)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    .padding(.vertical, 2)
                 }
                 if model.failureCount > 0 {
-                    Text("失败项已保留，重新打开 Getipa（分享批次）或重新打开文件可重试；成功项不会重复处理。")
+                    Text("失败项批次已保留：点「稍后重试」后回前台/重开 App 会再次提示，成功项不会重复处理。")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -798,23 +999,73 @@ struct ShareBatchView: View {
             if !model.navigationEntries.isEmpty {
                 Section("打开") {
                     ForEach(model.navigationEntries) { entry in
-                        Button(entry.title) {
-                            openNavigation(entry)
+                        Button(entry.title) { openNavigation(entry) }
+                    }
+                }
+            }
+            if !model.resultDestinations.isEmpty {
+                Section("去向") {
+                    ForEach(model.resultDestinations, id: \.self) { destination in
+                        Button(destination.rawValue) {
+                            goDestination(destination)
                         }
                     }
                 }
             }
             Section {
-                Button("完成") {
-                    ShareImportManager.shared.dismissCurrent(snooze: false)
-                    dismiss()
+                if model.failureCount > 0 {
+                    Button("稍后重试（保留批次）") {
+                        ShareImportManager.shared.dismissCurrent(snooze: true)
+                        dismiss()
+                    }
+                    Button("放弃操作（删除批次）", role: .destructive) {
+                        showingDiscardConfirm = true
+                    }
+                } else {
+                    Button("关闭") {
+                        ShareImportManager.shared.dismissCurrent(snooze: false)
+                        dismiss()
+                    }
                 }
             }
         }
     }
 
+    private func resultIcon(_ result: ShareResultItem) -> String {
+        switch result.status {
+        case .success: return "checkmark.circle.fill"
+        case .skipped: return "arrow.uturn.forward.circle"
+        case .failed: return "exclamationmark.triangle.fill"
+        }
+    }
+
+    private func resultColor(_ result: ShareResultItem) -> Color {
+        switch result.status {
+        case .success: return .green
+        case .skipped: return .secondary
+        case .failed: return .orange
+        }
+    }
+
+    /// 去向按钮准确导航到分段；有失败项时先稍后保留，
+    /// 避免回前台扫描立刻把批次页抢回来盖住目标页。
+    private func goDestination(_ destination: ShareResultItem.Destination) {
+        ShareImportManager.shared.dismissCurrent(
+            snooze: model.failureCount > 0)
+        dismiss()
+        switch destination {
+        case .favorites: ActionRouter.shared.openFavorites()
+        case .downloads: ActionRouter.shared.openDownloads()
+        case .customSources: ActionRouter.shared.openCustomSources()
+        }
+    }
+
     private func openNavigation(_ entry: ShareEntry) {
-        ShareImportManager.shared.dismissCurrent(snooze: false)
+        // 单条直接打开详情：批次已消费，删除目录防回前台重复弹出；
+        // 结果页导航且有失败项时保留批次重试，不删。
+        if model.phase == .ready { model.discardBatch() }
+        ShareImportManager.shared.dismissCurrent(
+            snooze: model.failureCount > 0)
         dismiss()
         switch entry.action {
         case .openRepo(let owner, let repo):

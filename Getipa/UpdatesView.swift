@@ -4,6 +4,8 @@ struct UpdatesView: View {
     @ObservedObject private var library = LibraryStore.shared
     /// 源条目行跳转/副标题需查源与应用，观察其变化以便刷新。
     @ObservedObject private var sourceStore = SourceStore.shared
+    @ObservedObject private var downloads = DownloadManager.shared
+    @ObservedObject private var router = ActionRouter.shared
     /// 待确认取消监控的项目（弹窗防误触）。
     @State private var cancelCandidate: TrackedItem?
     /// 待手动确认已装版本的项目（长按弹出版本列表）。
@@ -148,7 +150,13 @@ struct UpdatesView: View {
             .toolbarBackground(.regularMaterial, for: .tabBar)
             .toolbarBackground(.visible, for: .tabBar)
             // 打开更新页时角标与待更新数对齐（冷启动已在 LibraryStore 同步）。
-            .onAppear { library.refreshBadge() }
+            .onAppear {
+                library.refreshBadge()
+                consumePendingFavorites()
+            }
+            .onChange(of: router.pendingUpdatesFavorites) { _ in
+                consumePendingFavorites()
+            }
             .confirmationDialog(
                 "取消监控 \(cancelCandidate?.repoFullName ?? "")？",
                 isPresented: Binding(
@@ -187,6 +195,13 @@ struct UpdatesView: View {
                     .accessibilityLabel("立即检查更新")
                 }
             }
+        }
+    }
+
+    private func consumePendingFavorites() {
+        if router.pendingUpdatesFavorites {
+            segment = .favorites
+            router.pendingUpdatesFavorites = false
         }
     }
 
@@ -295,7 +310,7 @@ struct UpdatesView: View {
                         .foregroundStyle(.tertiary)
                 }
             }
-            HStack(spacing: 10) {
+            VStack(spacing: 8) {
                 Button {
                     LCSign.importTrackedUpdate(item)
                     library.markUpdateHandled(item)
@@ -306,13 +321,16 @@ struct UpdatesView: View {
                 }
                 .buttonStyle(.borderedProminent)
                 // latestAssetIsStale：限流 Atom 兜底只有新 tag，
-                // 旧直链指向旧包，禁用转入防冒充新版。
+                // 旧直链指向旧包，禁用转入/下载防冒充新版。
                 .disabled(!LCSign.isInstalled || item.latestAssetURL == nil
                           || item.latestAssetIsStale)
-                Button("忽略") {
-                    library.markUpdateHandled(item)
+                HStack(spacing: 10) {
+                    downloadLocalButton(item)
+                    Button("忽略") {
+                        library.markUpdateHandled(item)
+                    }
+                    .buttonStyle(.bordered)
                 }
-                .buttonStyle(.bordered)
             }
             if item.latestAssetIsStale {
                 Text("GitHub API 限流中，已通过 Atom 订阅发现新版，下载直链待限流恢复后自动补全；也可先到 GitHub 查看。")
@@ -334,6 +352,193 @@ struct UpdatesView: View {
         .contentShape(Rectangle())
         .background(detailLink(item))
         .contextMenu { manualVersionMenu(item) }
+    }
+
+    // MARK: - 待更新下载到本地（v1.5.5）
+
+    /// 下载到本地按钮：与转入 LCSign 并列。点击不消除待更新——
+    /// 下载成功且校验通过才推进已知版本；失败/取消/校验不符保留提醒。
+    @ViewBuilder
+    private func downloadLocalButton(_ item: TrackedItem) -> some View {
+        if let url = item.latestAssetURL,
+           let progress = downloads.progressByURL[url] {
+            Button {
+            } label: {
+                Label("下载中 \(Int(progress.fraction * 100))%",
+                      systemImage: "arrow.down.circle")
+                    .font(.subheadline.weight(.semibold))
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.bordered)
+            .disabled(true)
+        } else if alreadyDownloadedUpdate(item) {
+            Button {
+                router.openDownloads()
+            } label: {
+                Label("已下载到本地，去查看", systemImage: "checkmark.circle")
+                    .font(.subheadline.weight(.semibold))
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.bordered)
+        } else {
+            Button {
+                startUpdateDownload(item)
+            } label: {
+                Label("下载到本地", systemImage: "arrow.down.circle.fill")
+                    .font(.subheadline.weight(.semibold))
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.bordered)
+            .disabled(item.latestAssetURL == nil || item.latestAssetIsStale)
+        }
+    }
+
+    private func alreadyDownloadedUpdate(_ item: TrackedItem) -> Bool {
+        guard let url = item.latestAssetURL else { return false }
+        return library.downloads.contains { record in
+            guard record.downloadURL == url, record.checksumOK != false
+            else { return false }
+            // 同链接指纹更新（源条目）：哈希不同说明本地是旧文件，
+            // 不能误判已下载最新版。
+            if let digest = item.latestDigest, let sha = record.sha256 {
+                return sha.lowercased() == digest.lowercased()
+            }
+            return true
+        }
+    }
+
+    private func startUpdateDownload(_ item: TrackedItem) {
+        guard let url = item.latestAssetURL, !item.latestAssetIsStale else { return }
+        if downloads.isDownloading(url: url) { return }
+        if item.isSourceItem {
+            startSourceUpdateDownload(item, url: url)
+        } else {
+            startGitHubUpdateDownload(item, url: url)
+        }
+    }
+
+    private func startGitHubUpdateDownload(_ item: TrackedItem, url: String) {
+        let previousKnown = (item.knownTag, item.knownAssetName, item.knownDigest)
+        let assetName = item.latestAssetName ?? LibraryStore.fileName(of: url)
+        let storeItem = StoreItem(
+            repo: GHRepository(id: 0, name: item.repo, fullName: item.repoFullName,
+                               owner: GHOwner(login: item.owner,
+                                              avatarURL: item.avatarURL),
+                               description: nil, stargazersCount: 0,
+                               language: nil,
+                               htmlURL: "https://github.com/\(item.repoFullName)",
+                               updatedAt: nil, topics: nil),
+            release: GHRelease(id: 0, tagName: item.latestTag ?? "",
+                               name: nil, body: nil, draft: false,
+                               prerelease: false,
+                               publishedAt: item.latestPublishedAt,
+                               htmlURL: "https://github.com/\(item.repoFullName)",
+                               assets: []))
+        let asset = GHAsset(id: 0, name: assetName,
+                            size: item.latestAssetSize ?? 0,
+                            browserDownloadURL: url,
+                            digest: item.latestDigest.map { "sha256:" + $0 },
+                            downloadCount: nil,
+                            updatedAt: item.latestPublishedAt)
+        downloads.startDownload(item: storeItem, asset: asset) { record in
+            Task { @MainActor in
+                if record.checksumOK == false {
+                    // 校验不符不消除待更新（下载登记已推进 known，回滚）。
+                    library.restoreKnownVersion(
+                        itemID: item.id, knownTag: previousKnown.0,
+                        knownAssetName: previousKnown.1,
+                        knownDigest: previousKnown.2)
+                    router.message = "\(record.fileName) 已下载，但 SHA256 校验不符，待更新提醒已保留。请到「已下载」删除该文件，不要签名安装。"
+                } else if item.isSelf {
+                    // 自身新版只是下载到本地、尚未安装：提醒保留，
+                    // 升级安装后 known 随 App 版本自动前进。
+                    library.restoreKnownVersion(
+                        itemID: item.id, knownTag: previousKnown.0,
+                        knownAssetName: previousKnown.1,
+                        knownDigest: previousKnown.2)
+                    router.message = "Getipa 新版已下载到本地，可在「已下载」转入签名工具安装；安装完成前更新提醒会保留。"
+                } else {
+                    library.markUpdateHandled(item)
+                    router.message = "\(record.fileName) 已下载到本地，可在「已下载」分享或转入 LCSign 签名安装。"
+                }
+            }
+        } onFailed: { message in
+            Task { @MainActor in
+                if message != "下载已取消。" {
+                    router.message = "下载到本地失败：\(message)待更新提醒已保留，可重试。"
+                }
+            }
+        }
+    }
+
+    /// 源条目专用下载：保留源身份/镜像/指纹，成功才推进 known 与指纹；
+    /// 源不在自定义源（推送源/已删除）时按条目字段构造，成功后
+    /// markUpdateHandled 同步指纹，不套普通直链生成 external 记录。
+    private func startSourceUpdateDownload(_ item: TrackedItem, url: String) {
+        let source = item.sourceURL.flatMap { sourceStore.source(url: $0) }
+        let app = source.flatMap { src in
+            src.apps.first { $0.key == item.sourceAppKey }
+                ?? src.apps.first {
+                    item.bundleIdentifier != nil
+                        && $0.bundleIdentifier?.lowercased()
+                            == item.bundleIdentifier?.lowercased()
+                }
+        }
+        let version: SourceVersion
+        if let latest = app?.latestVersion, latest.downloadURL == url {
+            version = latest
+        } else {
+            version = SourceVersion(
+                version: (item.latestTag == TrackedItem.sourceFileUpdatedTag
+                          ? "" : item.latestTag) ?? "",
+                date: item.latestPublishedAt, downloadURL: url,
+                size: item.latestAssetSize, sha256: item.latestDigest,
+                fingerprint: item.latestFingerprint)
+        }
+        var assetName = item.latestAssetName ?? LibraryStore.fileName(of: url)
+        let lower = assetName.lowercased()
+        if !lower.hasSuffix(".ipa") && !lower.hasSuffix(".tipa") {
+            assetName += ".ipa"
+        }
+        let storeItem = StoreItem(
+            repo: GHRepository(id: 0, name: item.repo,
+                               fullName: item.repoFullName,
+                               owner: GHOwner(login: SourceTrackedID.owner,
+                                              avatarURL: item.avatarURL),
+                               description: nil, stargazersCount: 0,
+                               language: nil, htmlURL: item.sourceURL ?? url,
+                               updatedAt: nil, topics: nil),
+            release: GHRelease(id: 0,
+                               tagName: version.version.isEmpty
+                                   ? "latest" : version.version,
+                               name: nil, body: nil, draft: false,
+                               prerelease: false, publishedAt: version.date,
+                               htmlURL: item.sourceURL ?? url, assets: []))
+        let asset = GHAsset(id: 0, name: assetName, size: version.size ?? 0,
+                            browserDownloadURL: url,
+                            digest: version.sha256.map { "sha256:" + $0 },
+                            downloadCount: nil, updatedAt: version.date)
+        downloads.startDownload(item: storeItem, asset: asset,
+                                forceMirror: source?.useMirror ?? false) { record in
+            Task { @MainActor in
+                if record.checksumOK == false {
+                    router.message = "\(record.fileName) 已下载，但 SHA256 与软件源记录不符，待更新提醒已保留。请到「已下载」删除该文件，不要签名安装。"
+                } else if let source, let app {
+                    library.trackSourceDownloaded(source: source, app: app,
+                                                  version: version)
+                    router.message = "\(record.fileName) 已下载到本地，可在「已下载」分享或转入 LCSign 签名安装。"
+                } else {
+                    library.markUpdateHandled(item)
+                    router.message = "\(record.fileName) 已下载到本地，可在「已下载」分享或转入 LCSign 签名安装。"
+                }
+            }
+        } onFailed: { message in
+            Task { @MainActor in
+                if message != "下载已取消。" {
+                    router.message = "下载到本地失败：\(message)待更新提醒已保留，可重试。"
+                }
+            }
+        }
     }
 
     /// 一键恢复监控并立即检查一次（收藏段未监控条目）。

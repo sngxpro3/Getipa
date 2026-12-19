@@ -85,6 +85,7 @@ struct SourcesView: View {
     }
 
     @ObservedObject private var store = SourceStore.shared
+    @ObservedObject private var router = ActionRouter.shared
     @State private var segment: Segment
     @State private var showingAddSheet = false
     /// 预置源 / 推送源一键添加：打开添加页并自动解析该地址（走预览与信任流程）。
@@ -143,6 +144,13 @@ struct SourcesView: View {
         }
     }
 
+    private func consumePendingCustomSegment() {
+        if router.pendingCustomSources {
+            segment = .custom
+            router.pendingCustomSources = false
+        }
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             segmentPicker
@@ -159,8 +167,12 @@ struct SourcesView: View {
             Task { await store.autoRefreshStaleEnabled() }
         }
         .onAppear {
+            consumePendingCustomSegment()
             guard segment == .custom else { return }
             Task { await store.autoRefreshStaleEnabled() }
+        }
+        .onChange(of: router.pendingCustomSources) { _ in
+            consumePendingCustomSegment()
         }
         .onChange(of: scenePhase) { phase in
             guard phase == .active, segment == .custom else { return }

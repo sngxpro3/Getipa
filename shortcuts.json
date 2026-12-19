@@ -20,6 +20,16 @@
       "url": "https://www.icloud.com/shortcuts/08971004d170464193f2ed293266ab04",
       "order": 2,
       "style": "orange"
+    },
+    {
+      "id": "getipa-siri-update-status",
+      "name": "Siri 语音查询更新状态",
+      "detail": "语音询问监控项目待更新数量与名单，Siri 直接播报结果，有无更新都说话，不需打开 App、不需手动操作。用法：点卡片添加后，喊「嘿 Siri，Getipa 有更新吗」或指令名称即可查询；也可配合自动化定时运行。",
+      "category": "更新监控",
+      "icon": "mic.circle",
+      "url": "https://www.icloud.com/shortcuts/9ca002bc0aba494590725859a2ead6f5",
+      "order": 3,
+      "style": "purple"
     }
   ]
 }

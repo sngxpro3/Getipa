@@ -4,7 +4,7 @@
     {
       "owner": "soci-art",
       "repo": "3uFPSync-iOS",
-      "note": "少年歌行重点推荐：把 3u 的 FairPlay 授权同步进本机，永久签名安装 LocalDevVPN 等已下架应用，也能装 3uTools 下载的加密 IPA；自带回环隧道、iOS 27 无线配对（配对码上灵动岛），授权重启/更新/重装不丢。未签名 IPA，签名须注入主 App 与回环扩展的 entitlements（Release 附带），内置回环需 VPN 权限，无权限可改用外部回环。",
+      "note": "少年歌行重点推荐：把 3u 的 FairPlay 授权同步进本机，永久签名安装 LocalDevVPN 等已下架应用，也能装 3uTools 下载的加密 IPA；自带回环隧道、iOS 27 无线配对（配对码上灵动岛），授权重启/更新/重装不丢。正常签名安装即可，首次安装不需要注入 entitlements；Release 附带两文件正常用不上，只有签名后内置回环开不起来时，才需用电脑分别注入主 App/扩展再重签；证书无 VPN 权限注入也没用，关内置回环改外部回环效果一样。",
       "category": "系统工具",
       "order": 1
     },

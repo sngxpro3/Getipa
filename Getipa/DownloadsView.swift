@@ -204,7 +204,7 @@ struct DownloadsView: View {
                         } label: {
                             Image(systemName: "arrow.up.arrow.down")
                         }
-                        .accessibilityLabel(L10n.t("排序"))
+                        .accessibilityLabel(Text(L10n.t("排序")))
                         Button(L10n.t("编辑")) { editMode = .active }
                             .disabled(library.downloads.isEmpty)
                     }
@@ -537,7 +537,7 @@ struct DownloadsView: View {
                     Image(systemName: "trash")
                 }
                 .buttonStyle(.bordered)
-                .accessibilityLabel(L10n.t("删除"))
+                .accessibilityLabel(Text(L10n.t("删除")))
             }
         }
         .padding(.vertical, 6)

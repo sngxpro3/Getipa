@@ -59,7 +59,7 @@ struct DetailView: View {
                 ShareLink(item: shareText) {
                     Image(systemName: "square.and.arrow.up")
                 }
-                .accessibilityLabel(L10n.t("分享这个项目"))
+                .accessibilityLabel(Text(L10n.t("分享这个项目")))
                 // 屏蔽按钮在收藏按钮旁边：屏蔽后永不主动出现在热门精选，
                 // 手动搜索仍可搜到；点选前弹窗确认防误触。
                 Button {
@@ -74,14 +74,14 @@ struct DetailView: View {
                     Image(systemName: isBlocked ? "eye.slash.fill" : "eye.slash")
                         .foregroundStyle(isBlocked ? .red : .primary)
                 }
-                .accessibilityLabel(isBlocked ? L10n.t("解除屏蔽") : L10n.t("屏蔽，不再推荐"))
+                .accessibilityLabel(Text(isBlocked ? L10n.t("解除屏蔽") : L10n.t("屏蔽，不再推荐")))
                 Button {
                     library.toggleFavorite(item: item)
                 } label: {
                     Image(systemName: isFavorite ? "heart.fill" : "heart")
                         .foregroundStyle(isFavorite ? .pink : .primary)
                 }
-                .accessibilityLabel(isFavorite ? L10n.t("取消收藏") : L10n.t("收藏并关注更新"))
+                .accessibilityLabel(Text(isFavorite ? L10n.t("取消收藏") : L10n.t("收藏并关注更新")))
             }
         }
         .confirmationDialog(L10n.t("屏蔽这个项目？"), isPresented: $showBlockConfirm,
@@ -303,7 +303,7 @@ struct DetailView: View {
                         }
                     }
                     .disabled(isLoadingHistory)
-                    .accessibilityLabel(L10n.t("重新加载版本列表"))
+                    .accessibilityLabel(Text(L10n.t("重新加载版本列表")))
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button(L10n.t("完成")) { showHistory = false }
@@ -397,7 +397,7 @@ struct DetailView: View {
                                              ? .green : .primary)
                     }
                     .buttonStyle(.bordered)
-                    .accessibilityLabel(L10n.t("复制直链"))
+                    .accessibilityLabel(Text(L10n.t("复制直链")))
                 }
             }
         }

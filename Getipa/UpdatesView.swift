@@ -192,7 +192,7 @@ struct UpdatesView: View {
                         }
                     }
                     .disabled(library.isCheckingUpdates)
-                    .accessibilityLabel(L10n.t("立即检查更新"))
+                    .accessibilityLabel(Text(L10n.t("立即检查更新")))
                 }
             }
         }
@@ -589,7 +589,7 @@ struct UpdatesView: View {
                 }
                 .buttonStyle(.bordered)
                 .tint(.green)
-                .accessibilityLabel(L10n.t("恢复监控"))
+                .accessibilityLabel(Text(L10n.t("恢复监控")))
             } else if !item.isSelf {
                 Button {
                     library.togglePause(item)
@@ -609,7 +609,7 @@ struct UpdatesView: View {
                         .foregroundStyle(.red)
                 }
                 .buttonStyle(.borderless)
-                .accessibilityLabel(L10n.t("取消监控"))
+                .accessibilityLabel(Text(L10n.t("取消监控")))
             }
         }
         .padding(.vertical, 4)
@@ -862,7 +862,7 @@ struct ManualVersionPickerView: View {
                                         if release.tagName == currentKnownTag {
                                             Image(systemName: "checkmark.circle.fill")
                                                 .foregroundStyle(.green)
-                                                .accessibilityLabel(L10n.t("当前已知版本"))
+                                                .accessibilityLabel(Text(L10n.t("当前已知版本")))
                                         }
                                     }
                                     .contentShape(Rectangle())

@@ -160,7 +160,7 @@ struct StoreCard: View {
                 if item.isRecommended {
                     Image(systemName: "seal.fill")
                         .foregroundStyle(.orange)
-                        .accessibilityLabel(L10n.t("少年歌行pro推荐"))
+                        .accessibilityLabel(Text(L10n.t("少年歌行pro推荐")))
                 }
             }
 

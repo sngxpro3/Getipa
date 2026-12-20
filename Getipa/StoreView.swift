@@ -111,7 +111,7 @@ struct StoreView: View {
                         .foregroundStyle(.teal)
                         .padding(.top, 10)
                         .padding(.trailing, 12)
-                        .accessibilityLabel(L10n.f("来自软件源 %@", String(describing: sourceName)))
+                        .accessibilityLabel(Text(L10n.f("来自软件源 %@", String(describing: sourceName))))
                 }
             }
     }

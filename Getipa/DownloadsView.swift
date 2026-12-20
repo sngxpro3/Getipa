@@ -28,9 +28,9 @@ struct DownloadsView: View {
     }
 
     enum DownloadSort: String, CaseIterable, Identifiable {
-        case time = L10n.t("按时间")
-        case size = L10n.t("按大小")
-        case name = L10n.t("按名称")
+        case time = "按时间"
+        case size = "按大小"
+        case name = "按名称"
         var id: String { rawValue }
     }
 

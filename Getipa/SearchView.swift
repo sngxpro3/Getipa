@@ -204,8 +204,8 @@ struct SearchView: View {
     }
 
     enum Segment: String, CaseIterable, Identifiable {
-        case external = L10n.t("外部搜索")
-        case internalSearch = L10n.t("内部搜索")
+        case external = "外部搜索"
+        case internalSearch = "内部搜索"
         var id: String { rawValue }
     }
 

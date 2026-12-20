@@ -24,8 +24,8 @@ struct UpdatesView: View {
     }
 
     enum Segment: String, CaseIterable, Identifiable {
-        case updates = L10n.t("更新")
-        case favorites = L10n.t("收藏")
+        case updates = "更新"
+        case favorites = "收藏"
         var id: String { rawValue }
     }
 
@@ -36,7 +36,7 @@ struct UpdatesView: View {
                     ForEach(Segment.allCases) { option in
                         Text(option == .favorites && !library.favorites.isEmpty
                              ? L10n.f("收藏（%@）", String(describing: library.favorites.count))
-                             : option.rawValue)
+                             : L10n.t(option.rawValue))
                             .tag(option)
                     }
                 }

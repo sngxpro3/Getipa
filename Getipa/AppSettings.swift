@@ -69,6 +69,11 @@ final class AppSettings: ObservableObject {
     @Published var notifyNoUpdateEnabled: Bool {
         didSet { UserDefaults.standard.set(notifyNoUpdateEnabled, forKey: "notifyNoUpdateEnabled") }
     }
+    /// 界面语言（v1.5.7）：system 跟随系统 / zh-Hans / zh-Hant / en。
+    /// L10n 直接读同一 UserDefaults key；此处 @Published 供界面切换时重建。
+    @Published var appLanguage: String {
+        didSet { UserDefaults.standard.set(appLanguage, forKey: "appLanguage") }
+    }
     /// 当前 tab（0 商店 1 搜索 2 已下载 3 更新 4 设置），供限额提示等直达设置页。
     @Published var selectedTab = 0
     /// 仅用于界面显示「已设置/未设置」，不回显完整 Token。
@@ -106,6 +111,7 @@ final class AppSettings: ObservableObject {
         notifyUpdateEnabled = UserDefaults.standard.object(forKey: "notifyUpdateEnabled") as? Bool ?? true
         notifyShortcutCardEnabled = UserDefaults.standard.object(forKey: "notifyShortcutCardEnabled") as? Bool ?? true
         notifyNoUpdateEnabled = UserDefaults.standard.object(forKey: "notifyNoUpdateEnabled") as? Bool ?? true
+        appLanguage = UserDefaults.standard.string(forKey: "appLanguage") ?? "system"
         hasToken = KeychainStore.loadToken() != nil
     }
 
@@ -197,7 +203,7 @@ enum DisplayMirror {
                 request.setValue("no-cache", forHTTPHeaderField: "Cache-Control")
                 request.setValue("no-cache", forHTTPHeaderField: "Pragma")
             }
-            request.setValue("Getipa/1.5.6 (iOS)", forHTTPHeaderField: "User-Agent")
+            request.setValue("Getipa/1.5.7 (iOS)", forHTTPHeaderField: "User-Agent")
             do {
                 let (data, response) = try await URLSession.shared.data(for: request)
                 if let http = response as? HTTPURLResponse, http.statusCode == 200 {
@@ -221,14 +227,14 @@ enum DisplayMirror {
 
 /// 自带可选下载镜像前缀示例（设置页点选自动填入）。
 /// 约定：每次发版前必须用真实 Release 资产逐条实测可用性，失效的更换为新的可用前缀。
-/// 最近实测：2026-12-16，gh-proxy.com / gh-proxy.org 正常（206、内容与直连一致），
+/// 最近实测：2026-12-21，gh-proxy.net 返回错误页已替换为 gh.noki.icu（206、哈希一致）；2026-12-16，gh-proxy.com / gh-proxy.org 正常（206、内容与直连一致），
 /// ghfast.top 连接失败已替换为 gh.noki.icu（206、内容一致）；
 /// 2026-12-13 并行分块实测发现镜像站普遍限制单 IP 并发（gh-proxy.com 并行时
 /// 有块卡死、gh-proxy.org 直接 429 限流），故镜像模式强制单连接下载。
 enum MirrorExamples {
     static let prefixes: [String] = [
         "https://gh-proxy.com/",
-        "https://gh-proxy.net/",
+        "https://gh.noki.icu/",
         "https://gh-proxy.org/",
     ]
 }

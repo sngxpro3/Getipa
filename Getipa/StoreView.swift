@@ -27,9 +27,9 @@ struct StoreView: View {
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
-                Picker("链路", selection: $viewModel.track) {
+                Picker(L10n.t("链路"), selection: $viewModel.track) {
                     ForEach(StoreViewModel.Track.allCases) { track in
-                        Text(track.rawValue).tag(track)
+                        Text(L10n.t(track.rawValue)).tag(track)
                     }
                 }
                 .pickerStyle(.segmented)
@@ -44,7 +44,7 @@ struct StoreView: View {
             // 显示（漏底）。强制 tab 栏背景可见并用 regularMaterial 垫底修复。
             .toolbarBackground(.regularMaterial, for: .tabBar)
             .toolbarBackground(.visible, for: .tabBar)
-            .navigationTitle("Getipa 商店")
+            .navigationTitle(L10n.t("Getipa 商店"))
             .onAppear { consumePendingTrack() }
             .onChange(of: router.pendingStoreTrack) { _ in consumePendingTrack() }
             .task {
@@ -61,17 +61,17 @@ struct StoreView: View {
             .onChange(of: settings.hotPageSize) { _ in
                 viewModel.applyHotPageSize()
             }
-            .alert("提示", isPresented: Binding(
+            .alert(L10n.t("提示"), isPresented: Binding(
                 get: { viewModel.errorMessage != nil },
                 set: { if !$0 { viewModel.errorMessage = nil } }
             )) {
                 if (viewModel.errorMessage ?? "").contains("额度") {
-                    Button("去设置填 Token") {
+                    Button(L10n.t("去设置填 Token")) {
                         viewModel.errorMessage = nil
                         settings.selectedTab = 4
                     }
                 }
-                Button("知道了", role: .cancel) { viewModel.errorMessage = nil }
+                Button(L10n.t("知道了"), role: .cancel) { viewModel.errorMessage = nil }
             } message: {
                 Text(viewModel.errorMessage ?? "")
             }
@@ -111,7 +111,7 @@ struct StoreView: View {
                         .foregroundStyle(.teal)
                         .padding(.top, 10)
                         .padding(.trailing, 12)
-                        .accessibilityLabel("来自软件源 \(sourceName)")
+                        .accessibilityLabel(L10n.f("来自软件源 %@", String(describing: sourceName)))
                 }
             }
     }
@@ -166,13 +166,13 @@ struct StoreView: View {
                 Button {
                     viewModel.unblockHotItem(item)
                 } label: {
-                    Label("解除屏蔽", systemImage: "eye")
+                    Label(L10n.t("解除屏蔽"), systemImage: "eye")
                 }
             } else {
                 Button(role: .destructive) {
                     viewModel.blockHotItem(item)
                 } label: {
-                    Label("屏蔽，不再推荐", systemImage: "eye.slash")
+                    Label(L10n.t("屏蔽，不再推荐"), systemImage: "eye.slash")
                 }
             }
         }
@@ -188,7 +188,7 @@ struct StoreView: View {
                         Button {
                             viewModel.selectHotCategory(category)
                         } label: {
-                            Text(category.rawValue)
+                            Text(L10n.t(category.rawValue))
                                 .font(.subheadline.weight(viewModel.hotCategory == category ? .bold : .regular))
                                 .padding(.horizontal, 14)
                                 .padding(.vertical, 7)
@@ -207,7 +207,7 @@ struct StoreView: View {
             }
             .disabled(viewModel.isShufflingHot)
             .opacity(viewModel.isShufflingHot ? 0.5 : 1)
-            Text("分类由 App 自动判断，可能不准确，仅供参考")
+            Text(L10n.t("分类由 App 自动判断，可能不准确，仅供参考"))
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
@@ -236,8 +236,8 @@ struct StoreView: View {
             VStack(spacing: 12) {
                 ProgressView()
                 Text(viewModel.track == .hot
-                     ? "正在按热度筛选带 IPA 的项目…"
-                     : "正在加载少年歌行pro推荐…")
+                     ? L10n.t("正在按热度筛选带 IPA 的项目…")
+                     : L10n.t("正在加载少年歌行pro推荐…"))
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
             }
@@ -246,8 +246,8 @@ struct StoreView: View {
             ScrollView {
                 EmptyStateView(
                     icon: "tray",
-                    title: "暂无可展示的项目",
-                    message: "可能是网络问题或 GitHub API 额度用完。下拉刷新重试，或到「设置」填 GitHub Token 提高额度。"
+                    title: L10n.t("暂无可展示的项目"),
+                    message: L10n.t("可能是网络问题或 GitHub API 额度用完。下拉刷新重试，或到「设置」填 GitHub Token 提高额度。")
                 )
                 .padding(.top, 60)
             }
@@ -261,10 +261,10 @@ struct StoreView: View {
                     if viewModel.track == .hot {
                         TrackBanner(
                             icon: "flame.fill",
-                            title: "热门精选",
+                            title: L10n.t("热门精选"),
                             message: viewModel.hotCategory == .all
-                                ? "根据 GitHub 仓库热度、AltGallery 精选与你已启用的软件源随机推荐（源应用带来源标注），每批 \(settings.hotPageSize) 个（可在「设置」调整为 3~10 个），点「换一批」换一组没看过的；一轮内不重复，整池看完自动开始新一轮。"
-                                : "当前只看「\(viewModel.hotCategory.rawValue)」类：点「换一批」只换该类并凑满 \(settings.hotPageSize) 个，本轮看过的不会重复，该类看完一轮自动开始新一轮。",
+                                ? L10n.f("根据 GitHub 仓库热度、AltGallery 精选与你已启用的软件源随机推荐（源应用带来源标注），每批 %@ 个（可在「设置」调整为 3~10 个），点「换一批」换一组没看过的；一轮内不重复，整池看完自动开始新一轮。", String(describing: settings.hotPageSize))
+                                : L10n.f("当前只看「%@」类：点「换一批」只换该类并凑满 %@ 个，本轮看过的不会重复，该类看完一轮自动开始新一轮。", String(describing: viewModel.hotCategory.rawValue), String(describing: settings.hotPageSize)),
                             colors: [.indigo, .purple]
                         )
                         if let notice = viewModel.hotNotice {
@@ -275,7 +275,7 @@ struct StoreView: View {
                         }
                         HStack {
                             if viewModel.hotFromCache {
-                                Label("本地缓存", systemImage: "clock.arrow.circlepath")
+                                Label(L10n.t("本地缓存"), systemImage: "clock.arrow.circlepath")
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
                             }
@@ -286,11 +286,11 @@ struct StoreView: View {
                                 if viewModel.isShufflingHot {
                                     HStack(spacing: 6) {
                                         ProgressView().controlSize(.small)
-                                        Text("正在找新项目…")
+                                        Text(L10n.t("正在找新项目…"))
                                             .font(.subheadline.weight(.semibold))
                                     }
                                 } else {
-                                    Label("换一批", systemImage: "arrow.triangle.2.circlepath")
+                                    Label(L10n.t("换一批"), systemImage: "arrow.triangle.2.circlepath")
                                         .font(.subheadline.weight(.semibold))
                                 }
                             }
@@ -301,8 +301,8 @@ struct StoreView: View {
                     } else {
                         TrackBanner(
                             icon: "seal.fill",
-                            title: "少年歌行pro推荐",
-                            message: "本页面是公众号少年歌行pro 甄选推荐的项目，每条都附推荐语，放心食用。",
+                            title: L10n.t("少年歌行pro推荐"),
+                            message: L10n.t("本页面是公众号少年歌行pro 甄选推荐的项目，每条都附推荐语，放心食用。"),
                             colors: [.orange, .pink]
                         )
                     }
@@ -310,10 +310,10 @@ struct StoreView: View {
                         VStack(spacing: 12) {
                             EmptyStateView(
                                 icon: "line.3.horizontal.decrease.circle",
-                                title: "本批没有「\(viewModel.hotCategory.rawValue)」类项目",
-                                message: "分类按项目标签与描述推断，本批 \(viewModel.hotItems.count) 个项目里没有这一类。点上方「换一批」将只查找「\(viewModel.hotCategory.rawValue)」类并凑满一页，或查看全部。"
+                                title: L10n.f("本批没有「%@」类项目", String(describing: viewModel.hotCategory.rawValue)),
+                                message: L10n.f("分类按项目标签与描述推断，本批 %@ 个项目里没有这一类。点上方「换一批」将只查找「%@」类并凑满一页，或查看全部。", String(describing: viewModel.hotItems.count), String(describing: viewModel.hotCategory.rawValue))
                             )
-                            Button("查看全部") { viewModel.selectHotCategory(.all) }
+                            Button(L10n.t("查看全部")) { viewModel.selectHotCategory(.all) }
                                 .buttonStyle(.borderedProminent)
                         }
                         .padding(.top, 24)
@@ -345,7 +345,7 @@ struct StoreView: View {
                             } label: {
                                 HStack(spacing: 6) {
                                     Image(systemName: "chevron.down")
-                                    Text("上滑加载更多（已显示 \(displayedItems.count)/\(items.count)）")
+                                    Text(L10n.f("上滑加载更多（已显示 %@/%@）", String(describing: displayedItems.count), String(describing: items.count)))
                                 }
                                 .font(.subheadline)
                                 .foregroundStyle(.secondary)
@@ -358,7 +358,7 @@ struct StoreView: View {
                                 recommendedVisibleCount += 10
                             }
                         } else {
-                            Text("已显示全部 \(items.count) 个项目")
+                            Text(L10n.f("已显示全部 %@ 个项目", String(describing: items.count)))
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                                 .frame(maxWidth: .infinity)
@@ -393,7 +393,7 @@ private struct SourceOriginFallbackView: View {
                         Text(item.repo.name)
                             .font(.title2.weight(.bold))
                         if let sourceName = item.originSourceName {
-                            Label("来自软件源 \(sourceName)",
+                            Label(L10n.f("来自软件源 %@", String(describing: sourceName)),
                                   systemImage: "tray.full.fill")
                                 .font(.caption.weight(.semibold))
                                 .foregroundStyle(.teal)
@@ -409,7 +409,7 @@ private struct SourceOriginFallbackView: View {
                         .font(.body)
                         .foregroundStyle(.secondary)
                 }
-                Label("该应用的来源源已被删除、停用或应用已下架，以下为热门池中缓存的下载直链；重新添加该源后可恢复完整详情与更新监控。",
+                Label(L10n.t("该应用的来源源已被删除、停用或应用已下架，以下为热门池中缓存的下载直链；重新添加该源后可恢复完整详情与更新监控。"),
                       systemImage: "exclamationmark.triangle")
                     .font(.caption)
                     .foregroundStyle(.orange)
@@ -423,7 +423,7 @@ private struct SourceOriginFallbackView: View {
                             .foregroundStyle(.secondary)
                         if let url = URL(string: asset.browserDownloadURL) {
                             Link(destination: url) {
-                                Label("打开下载直链", systemImage: "arrow.down.circle")
+                                Label(L10n.t("打开下载直链"), systemImage: "arrow.down.circle")
                                     .font(.subheadline.weight(.semibold))
                                     .frame(maxWidth: .infinity)
                             }

@@ -24,18 +24,18 @@ struct UpdatesView: View {
     }
 
     enum Segment: String, CaseIterable, Identifiable {
-        case updates = "更新"
-        case favorites = "收藏"
+        case updates = L10n.t("更新")
+        case favorites = L10n.t("收藏")
         var id: String { rawValue }
     }
 
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
-                Picker("分段", selection: $segment) {
+                Picker(L10n.t("分段"), selection: $segment) {
                     ForEach(Segment.allCases) { option in
                         Text(option == .favorites && !library.favorites.isEmpty
-                             ? "收藏（\(library.favorites.count)）"
+                             ? L10n.f("收藏（%@）", String(describing: library.favorites.count))
                              : option.rawValue)
                             .tag(option)
                     }
@@ -56,10 +56,10 @@ struct UpdatesView: View {
                     ScrollView {
                         EmptyStateView(
                             icon: "bell.badge",
-                            title: "暂无监控项目",
+                            title: L10n.t("暂无监控项目"),
                             message: library.favorites.isEmpty
-                                ? "下载到本地、收藏，或一键转入 LCSign 的项目会自动加入监控；有新版本时这里会列出并推送本地通知。"
-                                : "收藏的项目均已取消监控，不再检查更新；可在「收藏」段一键恢复监控。"
+                                ? L10n.t("下载到本地、收藏，或一键转入 LCSign 的项目会自动加入监控；有新版本时这里会列出并推送本地通知。")
+                                : L10n.t("收藏的项目均已取消监控，不再检查更新；可在「收藏」段一键恢复监控。")
                         )
                         .padding(.top, 60)
                     }
@@ -74,7 +74,7 @@ struct UpdatesView: View {
                             }
                         }
                         if !library.updatesAvailable.isEmpty {
-                            Section("有更新（\(library.updatesAvailable.count)）") {
+                            Section(L10n.f("有更新（%@）", String(describing: library.updatesAvailable.count))) {
                                 if isWide {
                                     ForEach(Array(library.updatesAvailable.pairs().enumerated()),
                                             id: \.offset) { _, pair in
@@ -97,7 +97,7 @@ struct UpdatesView: View {
                                 }
                             }
                         }
-                        Section("全部监控（\(library.monitoredItems.count)）") {
+                        Section(L10n.f("全部监控（%@）", String(describing: library.monitoredItems.count))) {
                             if isWide {
                                 ForEach(Array(library.monitoredItems.pairs().enumerated()),
                                         id: \.offset) { _, pair in
@@ -123,7 +123,7 @@ struct UpdatesView: View {
                                             Button(role: .destructive) {
                                                 cancelCandidate = item
                                             } label: {
-                                                Label("取消监控", systemImage: "bell.slash.fill")
+                                                Label(L10n.t("取消监控"), systemImage: "bell.slash.fill")
                                             }
                                             Button {
                                                 library.togglePause(item)
@@ -131,7 +131,7 @@ struct UpdatesView: View {
                                                     Task { await library.checkForUpdates(forceRefresh: true) }
                                                 }
                                             } label: {
-                                                Label(item.isPaused ? "恢复监控" : "暂停监控",
+                                                Label(item.isPaused ? L10n.t("恢复监控") : L10n.t("暂停监控"),
                                                       systemImage: item.isPaused ? "bell" : "bell.slash")
                                             }
                                             .tint(item.isPaused ? .green : .orange)
@@ -146,7 +146,7 @@ struct UpdatesView: View {
                 }
             }
             .background(Color(.systemGroupedBackground))
-            .navigationTitle(segment == .favorites ? "收藏" : "更新")
+            .navigationTitle(segment == .favorites ? L10n.t("收藏") : L10n.t("更新"))
             .toolbarBackground(.regularMaterial, for: .tabBar)
             .toolbarBackground(.visible, for: .tabBar)
             // 打开更新页时角标与待更新数对齐（冷启动已在 LibraryStore 同步）。
@@ -158,24 +158,24 @@ struct UpdatesView: View {
                 consumePendingFavorites()
             }
             .confirmationDialog(
-                "取消监控 \(cancelCandidate?.repoFullName ?? "")？",
+                L10n.f("取消监控 %@？", String(describing: cancelCandidate?.repoFullName ?? "")),
                 isPresented: Binding(
                     get: { cancelCandidate != nil },
                     set: { if !$0 { cancelCandidate = nil } }
                 ),
                 titleVisibility: .visible
             ) {
-                Button("取消监控", role: .destructive) {
+                Button(L10n.t("取消监控"), role: .destructive) {
                     if let item = cancelCandidate {
                         library.cancelMonitoring(item)
                     }
                     cancelCandidate = nil
                 }
-                Button("保留监控", role: .cancel) { cancelCandidate = nil }
+                Button(L10n.t("保留监控"), role: .cancel) { cancelCandidate = nil }
             } message: {
                 Text(cancelCandidate?.isFavorite == true
-                     ? "取消后不再检查更新、不再提醒，并从「更新」列表移除；收藏会保留，可在「收藏」段一键恢复监控。已下载文件不受影响。只想暂时不提醒可用「暂停监控」。"
-                     : "取消后该项目从监控列表移除，不再检查更新、不再提醒；已下载文件不受影响。只想暂时不提醒可用「暂停监控」。")
+                     ? L10n.t("取消后不再检查更新、不再提醒，并从「更新」列表移除；收藏会保留，可在「收藏」段一键恢复监控。已下载文件不受影响。只想暂时不提醒可用「暂停监控」。")
+                     : L10n.t("取消后该项目从监控列表移除，不再检查更新、不再提醒；已下载文件不受影响。只想暂时不提醒可用「暂停监控」。"))
             }
             .sheet(item: $versionCandidate) { item in
                 ManualVersionPickerView(item: item)
@@ -192,7 +192,7 @@ struct UpdatesView: View {
                         }
                     }
                     .disabled(library.isCheckingUpdates)
-                    .accessibilityLabel("立即检查更新")
+                    .accessibilityLabel(L10n.t("立即检查更新"))
                 }
             }
         }
@@ -213,15 +213,15 @@ struct UpdatesView: View {
             ScrollView {
                 EmptyStateView(
                     icon: "heart",
-                    title: "还没有收藏",
-                    message: "在项目详情页点收藏（爱心）后，项目会出现在这里并自动监控更新。"
+                    title: L10n.t("还没有收藏"),
+                    message: L10n.t("在项目详情页点收藏（爱心）后，项目会出现在这里并自动监控更新。")
                 )
                 .padding(.top, 60)
             }
             .refreshable { await library.checkForUpdates(forceRefresh: true) }
         } else {
             List {
-                Section("我的收藏（\(library.favorites.count)）") {
+                Section(L10n.f("我的收藏（%@）", String(describing: library.favorites.count))) {
                     if isWide {
                         ForEach(Array(library.favorites.pairs().enumerated()),
                                 id: \.offset) { _, pair in
@@ -243,13 +243,13 @@ struct UpdatesView: View {
                                 Button(role: .destructive) {
                                     library.setFavorite(item, false)
                                 } label: {
-                                    Label("取消收藏", systemImage: "heart.slash")
+                                    Label(L10n.t("取消收藏"), systemImage: "heart.slash")
                                 }
                                 if !item.isSelf && !item.isMonitoring {
                                     Button {
                                         resumeMonitoring(item)
                                     } label: {
-                                        Label("恢复监控", systemImage: "bell")
+                                        Label(L10n.t("恢复监控"), systemImage: "bell")
                                     }
                                     .tint(.green)
                                 } else if !item.isSelf {
@@ -259,7 +259,7 @@ struct UpdatesView: View {
                                             Task { await library.checkForUpdates(forceRefresh: true) }
                                         }
                                     } label: {
-                                        Label(item.isPaused ? "恢复监控" : "暂停监控",
+                                        Label(item.isPaused ? L10n.t("恢复监控") : L10n.t("暂停监控"),
                                               systemImage: item.isPaused ? "bell" : "bell.slash")
                                     }
                                     .tint(item.isPaused ? .green : .orange)
@@ -315,7 +315,7 @@ struct UpdatesView: View {
                     LCSign.importTrackedUpdate(item)
                     library.markUpdateHandled(item)
                 } label: {
-                    Label("一键转入 LCSign 更新", systemImage: "paperplane.fill")
+                    Label(L10n.t("一键转入 LCSign 更新"), systemImage: "paperplane.fill")
                         .font(.subheadline.weight(.semibold))
                         .frame(maxWidth: .infinity)
                 }
@@ -326,24 +326,24 @@ struct UpdatesView: View {
                           || item.latestAssetIsStale)
                 HStack(spacing: 10) {
                     downloadLocalButton(item)
-                    Button("忽略") {
+                    Button(L10n.t("忽略")) {
                         library.markUpdateHandled(item)
                     }
                     .buttonStyle(.bordered)
                 }
             }
             if item.latestAssetIsStale {
-                Text("GitHub API 限流中，已通过 Atom 订阅发现新版，下载直链待限流恢复后自动补全；也可先到 GitHub 查看。")
+                Text(L10n.t("GitHub API 限流中，已通过 Atom 订阅发现新版，下载直链待限流恢复后自动补全；也可先到 GitHub 查看。"))
                     .font(.caption)
                     .foregroundStyle(.orange)
             } else if item.latestAssetURL == nil {
                 Text(item.isSourceItem
-                     ? "软件源里暂无可用下载链接，请到源里查看。"
-                     : "该项目没有带 IPA 的 Release（仅检测到新 tag），请到 GitHub 查看。")
+                     ? L10n.t("软件源里暂无可用下载链接，请到源里查看。")
+                     : L10n.t("该项目没有带 IPA 的 Release（仅检测到新 tag），请到 GitHub 查看。"))
                     .font(.caption)
                     .foregroundStyle(.secondary)
             } else if !LCSign.isInstalled {
-                Text("未检测到 LCSign，无法一键转入。")
+                Text(L10n.t("未检测到 LCSign，无法一键转入。"))
                     .font(.caption)
                     .foregroundStyle(.orange)
             }
@@ -364,7 +364,7 @@ struct UpdatesView: View {
            let progress = downloads.progressByURL[url] {
             Button {
             } label: {
-                Label("下载中 \(Int(progress.fraction * 100))%",
+                Label(L10n.f("下载中 %@%", String(describing: Int(progress.fraction * 100))),
                       systemImage: "arrow.down.circle")
                     .font(.subheadline.weight(.semibold))
                     .frame(maxWidth: .infinity)
@@ -375,7 +375,7 @@ struct UpdatesView: View {
             Button {
                 router.openDownloads()
             } label: {
-                Label("已下载到本地，去查看", systemImage: "checkmark.circle")
+                Label(L10n.t("已下载到本地，去查看"), systemImage: "checkmark.circle")
                     .font(.subheadline.weight(.semibold))
                     .frame(maxWidth: .infinity)
             }
@@ -384,7 +384,7 @@ struct UpdatesView: View {
             Button {
                 startUpdateDownload(item)
             } label: {
-                Label("下载到本地", systemImage: "arrow.down.circle.fill")
+                Label(L10n.t("下载到本地"), systemImage: "arrow.down.circle.fill")
                     .font(.subheadline.weight(.semibold))
                     .frame(maxWidth: .infinity)
             }
@@ -448,7 +448,7 @@ struct UpdatesView: View {
                         itemID: item.id, knownTag: previousKnown.0,
                         knownAssetName: previousKnown.1,
                         knownDigest: previousKnown.2)
-                    router.message = "\(record.fileName) 已下载，但 SHA256 校验不符，待更新提醒已保留。请到「已下载」删除该文件，不要签名安装。"
+                    router.message = L10n.f("%@ 已下载，但 SHA256 校验不符，待更新提醒已保留。请到「已下载」删除该文件，不要签名安装。", String(describing: record.fileName))
                 } else if item.isSelf {
                     // 自身新版只是下载到本地、尚未安装：提醒保留，
                     // 升级安装后 known 随 App 版本自动前进。
@@ -456,16 +456,16 @@ struct UpdatesView: View {
                         itemID: item.id, knownTag: previousKnown.0,
                         knownAssetName: previousKnown.1,
                         knownDigest: previousKnown.2)
-                    router.message = "Getipa 新版已下载到本地，可在「已下载」转入签名工具安装；安装完成前更新提醒会保留。"
+                    router.message = L10n.t("Getipa 新版已下载到本地，可在「已下载」转入签名工具安装；安装完成前更新提醒会保留。")
                 } else {
                     library.markUpdateHandled(item)
-                    router.message = "\(record.fileName) 已下载到本地，可在「已下载」分享或转入 LCSign 签名安装。"
+                    router.message = L10n.f("%@ 已下载到本地，可在「已下载」分享或转入 LCSign 签名安装。", String(describing: record.fileName))
                 }
             }
         } onFailed: { message in
             Task { @MainActor in
                 if message != "下载已取消。" {
-                    router.message = "下载到本地失败：\(message)待更新提醒已保留，可重试。"
+                    router.message = L10n.f("下载到本地失败：%@待更新提醒已保留，可重试。", String(describing: message))
                 }
             }
         }
@@ -522,20 +522,20 @@ struct UpdatesView: View {
                                 forceMirror: source?.useMirror ?? false) { record in
             Task { @MainActor in
                 if record.checksumOK == false {
-                    router.message = "\(record.fileName) 已下载，但 SHA256 与软件源记录不符，待更新提醒已保留。请到「已下载」删除该文件，不要签名安装。"
+                    router.message = L10n.f("%@ 已下载，但 SHA256 与软件源记录不符，待更新提醒已保留。请到「已下载」删除该文件，不要签名安装。", String(describing: record.fileName))
                 } else if let source, let app {
                     library.trackSourceDownloaded(source: source, app: app,
                                                   version: version)
-                    router.message = "\(record.fileName) 已下载到本地，可在「已下载」分享或转入 LCSign 签名安装。"
+                    router.message = L10n.f("%@ 已下载到本地，可在「已下载」分享或转入 LCSign 签名安装。", String(describing: record.fileName))
                 } else {
                     library.markUpdateHandled(item)
-                    router.message = "\(record.fileName) 已下载到本地，可在「已下载」分享或转入 LCSign 签名安装。"
+                    router.message = L10n.f("%@ 已下载到本地，可在「已下载」分享或转入 LCSign 签名安装。", String(describing: record.fileName))
                 }
             }
         } onFailed: { message in
             Task { @MainActor in
                 if message != "下载已取消。" {
-                    router.message = "下载到本地失败：\(message)待更新提醒已保留，可重试。"
+                    router.message = L10n.f("下载到本地失败：%@待更新提醒已保留，可重试。", String(describing: message))
                 }
             }
         }
@@ -557,7 +557,7 @@ struct UpdatesView: View {
                     .font(.caption)
                     .foregroundStyle(item.hasUpdate && item.isActivelyMonitored ? .orange : .secondary)
                 if let checked = item.lastCheckedAt {
-                    Text("上次检查 \(Format.date(checked))")
+                    Text(L10n.f("上次检查 %@", String(describing: Format.date(checked))))
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                 }
@@ -571,25 +571,25 @@ struct UpdatesView: View {
                       color: item.channel == .nightly ? .purple : .blue)
             }
             if item.isSelf {
-                Badge(text: "默认监控", color: .indigo)
+                Badge(text: L10n.t("默认监控"), color: .indigo)
             } else if !item.isMonitoring {
-                Badge(text: "未监控", color: .gray)
+                Badge(text: L10n.t("未监控"), color: .gray)
             } else if item.isPaused {
-                Badge(text: "已暂停", color: .gray)
+                Badge(text: L10n.t("已暂停"), color: .gray)
             } else if item.hasUpdate {
-                Badge(text: "有更新", color: .orange)
+                Badge(text: L10n.t("有更新"), color: .orange)
             }
             if !item.isSelf && !item.isMonitoring {
                 // 仅收藏未监控：一键恢复监控（行内按钮，左划/长按也有入口）。
                 Button {
                     resumeMonitoring(item)
                 } label: {
-                    Label("恢复监控", systemImage: "bell")
+                    Label(L10n.t("恢复监控"), systemImage: "bell")
                         .font(.caption.weight(.semibold))
                 }
                 .buttonStyle(.bordered)
                 .tint(.green)
-                .accessibilityLabel("恢复监控")
+                .accessibilityLabel(L10n.t("恢复监控"))
             } else if !item.isSelf {
                 Button {
                     library.togglePause(item)
@@ -601,7 +601,7 @@ struct UpdatesView: View {
                         .foregroundStyle(item.isPaused ? .green : .secondary)
                 }
                 .buttonStyle(.borderless)
-                .accessibilityLabel(item.isPaused ? "恢复监控" : "暂停监控")
+                .accessibilityLabel(item.isPaused ? L10n.t("恢复监控") : L10n.t("暂停监控"))
                 Button {
                     cancelCandidate = item
                 } label: {
@@ -609,7 +609,7 @@ struct UpdatesView: View {
                         .foregroundStyle(.red)
                 }
                 .buttonStyle(.borderless)
-                .accessibilityLabel("取消监控")
+                .accessibilityLabel(L10n.t("取消监控"))
             }
         }
         .padding(.vertical, 4)
@@ -679,11 +679,11 @@ struct UpdatesView: View {
     }
 
     private func knownVersionText(_ item: TrackedItem) -> String {
-        item.knownTag.isEmpty ? "版本未知" : item.knownTag
+        item.knownTag.isEmpty ? L10n.t("版本未知") : item.knownTag
     }
 
     private func latestVersionText(_ item: TrackedItem) -> String {
-        guard let latestTag = item.latestTag, !latestTag.isEmpty else { return "版本未知" }
+        guard let latestTag = item.latestTag, !latestTag.isEmpty else { return L10n.t("版本未知") }
         return latestTag
     }
 
@@ -694,24 +694,24 @@ struct UpdatesView: View {
            let source = sourceStore.source(url: sourceURL) {
             sourceName = source.name
         } else if let featured = featuredMatch(item) {
-            sourceName = "推送源 · \(featured.name)"
+            sourceName = L10n.f("推送源 · %@", String(describing: featured.name))
         } else {
-            sourceName = "源未安装到本地"
+            sourceName = L10n.t("源未安装到本地")
         }
-        return "\(sourceName) · 已知 \(knownVersionText(item))，最新 \(latestVersionText(item))"
+        return L10n.f("%@ · 已知 %@，最新 %@", String(describing: sourceName), String(describing: knownVersionText(item)), String(describing: latestVersionText(item)))
     }
 
     private func trackedSubtitle(_ item: TrackedItem) -> String {
         if item.isSourceItem {
             let base = sourceSubtitle(item)
-            if !item.isMonitoring { return "未监控 · \(base)" }
-            if item.isPaused { return "已暂停监控 · \(base)" }
+            if !item.isMonitoring { return L10n.f("未监控 · %@", String(describing: base)) }
+            if item.isPaused { return L10n.f("已暂停监控 · %@", String(describing: base)) }
             return base
         }
-        if !item.isMonitoring { return "未监控，已知版本 \(item.knownTag)" }
-        if item.isPaused { return "已暂停监控，已知版本 \(item.knownTag)" }
-        if item.hasUpdate { return "已知 \(item.knownTag)，最新 \(item.latestTag ?? "")" }
-        return "已知版本 \(item.knownTag)\(item.latestTag.map { "，最新 \($0)" } ?? "")"
+        if !item.isMonitoring { return L10n.f("未监控，已知版本 %@", String(describing: item.knownTag)) }
+        if item.isPaused { return L10n.f("已暂停监控，已知版本 %@", String(describing: item.knownTag)) }
+        if item.hasUpdate { return L10n.f("已知 %@，最新 %@", String(describing: item.knownTag), String(describing: item.latestTag ?? "")) }
+        return L10n.f("已知版本 %@%@", String(describing: item.knownTag), String(describing: item.latestTag.map { L10n.f("，最新 %@", String(describing: $0)) } ?? ""))
     }
 
     /// 发布通道子菜单（长按菜单内）：切换后立即按新通道复查一次
@@ -732,7 +732,7 @@ struct UpdatesView: View {
                 }
             }
         } label: {
-            Label("发布通道：\(item.channel.displayName)",
+            Label(L10n.f("发布通道：%@", String(describing: item.channel.displayName)),
                   systemImage: "antenna.radiowaves.left.and.right")
         }
     }
@@ -743,25 +743,25 @@ struct UpdatesView: View {
     @ViewBuilder
     private func manualVersionMenu(_ item: TrackedItem) -> some View {
         if item.isSelf {
-            Text("Getipa 已知版本跟随当前 App 版本，通道为\(item.channel.displayName)（跟随默认通道）")
+            Text(L10n.f("Getipa 已知版本跟随当前 App 版本，通道为%@（跟随默认通道）", String(describing: item.channel.displayName)))
         } else if item.isSourceItem {
             // 源条目无手动确认版本（靠版本/指纹自动判定），
             // 长按只保留恢复监控 / 取消收藏，并注明不支持手动选版本，
             // 免得用户长按找「手动确认已装版本」却以为功能丢了。
             Text(sourceSubtitle(item))
-            Text("自定义源 App 暂不支持手动选择版本，更新由软件源的版本/文件指纹自动判定。")
+            Text(L10n.t("自定义源 App 暂不支持手动选择版本，更新由软件源的版本/文件指纹自动判定。"))
             if !item.isMonitoring {
                 Button {
                     resumeMonitoring(item)
                 } label: {
-                    Label("恢复监控", systemImage: "bell")
+                    Label(L10n.t("恢复监控"), systemImage: "bell")
                 }
             }
             if item.isFavorite {
                 Button(role: .destructive) {
                     library.setFavorite(item, false)
                 } label: {
-                    Label("取消收藏", systemImage: "heart.slash")
+                    Label(L10n.t("取消收藏"), systemImage: "heart.slash")
                 }
             }
         } else {
@@ -769,20 +769,20 @@ struct UpdatesView: View {
                 Button {
                     resumeMonitoring(item)
                 } label: {
-                    Label("恢复监控", systemImage: "bell")
+                    Label(L10n.t("恢复监控"), systemImage: "bell")
                 }
             }
             Button {
                 versionCandidate = item
             } label: {
-                Label("手动确认已装版本", systemImage: "checkmark.seal")
+                Label(L10n.t("手动确认已装版本"), systemImage: "checkmark.seal")
             }
             channelMenu(item)
             if item.isFavorite {
                 Button(role: .destructive) {
                     library.setFavorite(item, false)
                 } label: {
-                    Label("取消收藏", systemImage: "heart.slash")
+                    Label(L10n.t("取消收藏"), systemImage: "heart.slash")
                 }
             }
         }
@@ -810,7 +810,7 @@ struct ManualVersionPickerView: View {
                 if isLoading && releases.isEmpty {
                     VStack(spacing: 12) {
                         ProgressView()
-                        Text("正在加载版本号…")
+                        Text(L10n.t("正在加载版本号…"))
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
                     }
@@ -819,10 +819,10 @@ struct ManualVersionPickerView: View {
                     VStack(spacing: 14) {
                         EmptyStateView(
                             icon: "exclamationmark.triangle",
-                            title: "版本号加载失败",
+                            title: L10n.t("版本号加载失败"),
                             message: errorMessage
                         )
-                        Button("重试") {
+                        Button(L10n.t("重试")) {
                             Task { await load() }
                         }
                         .buttonStyle(.borderedProminent)
@@ -831,8 +831,8 @@ struct ManualVersionPickerView: View {
                 } else if releases.isEmpty {
                     EmptyStateView(
                         icon: "tag",
-                        title: "没有可选择的版本",
-                        message: "该仓库没有公开 Release，无法手动确认已装版本。"
+                        title: L10n.t("没有可选择的版本"),
+                        message: L10n.t("该仓库没有公开 Release，无法手动确认已装版本。")
                     )
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
@@ -848,21 +848,21 @@ struct ManualVersionPickerView: View {
                                             Text(release.tagName)
                                                 .font(.body.weight(.semibold))
                                                 .foregroundStyle(.primary)
-                                            Text("\(Format.date(release.publishedAt))\(release.ipaAssets.isEmpty ? " · 无 IPA 资产" : "")")
+                                            Text(L10n.f("%@%@", String(describing: Format.date(release.publishedAt)), String(describing: release.ipaAssets.isEmpty ? L10n.t(" · 无 IPA 资产") : "")))
                                                 .font(.caption)
                                                 .foregroundStyle(.secondary)
                                         }
                                         Spacer()
                                         if release.prerelease {
-                                            Badge(text: "预发布", color: .orange)
+                                            Badge(text: L10n.t("预发布"), color: .orange)
                                         }
                                         if release.tagName == item.latestTag {
-                                            Badge(text: "最新", color: .green)
+                                            Badge(text: L10n.t("最新"), color: .green)
                                         }
                                         if release.tagName == currentKnownTag {
                                             Image(systemName: "checkmark.circle.fill")
                                                 .foregroundStyle(.green)
-                                                .accessibilityLabel("当前已知版本")
+                                                .accessibilityLabel(L10n.t("当前已知版本"))
                                         }
                                     }
                                     .contentShape(Rectangle())
@@ -870,19 +870,19 @@ struct ManualVersionPickerView: View {
                                 .buttonStyle(.plain)
                             }
                         } header: {
-                            Text("点选你实际已安装的版本")
+                            Text(L10n.t("点选你实际已安装的版本"))
                         } footer: {
-                            Text("当前已知版本 \(currentKnownTag)。选低于最新版的版本号后，将重新显示有更新并提醒；选最新版则不再提醒。")
+                            Text(L10n.f("当前已知版本 %@。选低于最新版的版本号后，将重新显示有更新并提醒；选最新版则不再提醒。", String(describing: currentKnownTag)))
                         }
                     }
                 }
             }
             .background(Color(.systemGroupedBackground))
-            .navigationTitle("确认已装版本")
+            .navigationTitle(L10n.t("确认已装版本"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button("取消") { dismiss() }
+                    Button(L10n.t("取消")) { dismiss() }
                 }
             }
             .task {
@@ -938,12 +938,12 @@ struct FeaturedJumpView: View {
                 }
             } else if let errorMessage {
                 EmptyStateView(icon: "exclamationmark.triangle",
-                               title: "推送源打开失败",
+                               title: L10n.t("推送源打开失败"),
                                message: errorMessage)
             } else {
                 VStack(spacing: 12) {
                     ProgressView()
-                    Text("正在打开推送源…")
+                    Text(L10n.t("正在打开推送源…"))
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                 }

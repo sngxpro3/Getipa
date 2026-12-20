@@ -66,14 +66,14 @@ final class SearchViewModel: ObservableObject {
             if let item = try await api.verifiedStoreItem(repo: repo, includePrerelease: includePrerelease) {
                 return ([item], nil)
             }
-            return ([], "\(repo.fullName) 的最新 Release 没有 IPA 资产，已按规则过滤。")
+            return ([], L10n.f("%@ 的最新 Release 没有 IPA 资产，已按规则过滤。", String(describing: repo.fullName)))
         }
         let repos = try await api.searchRepositories(
             query: "\(text) archived:false fork:false", perPage: 30)
         let items = try await api.verifiedStoreItems(
             repos: repos, includePrerelease: includePrerelease, maxResults: 20)
         if items.isEmpty {
-            return ([], "没有找到最新 Release 带 IPA 的项目，换个关键词试试，或直接粘贴仓库链接。")
+            return ([], L10n.t("没有找到最新 Release 带 IPA 的项目，换个关键词试试，或直接粘贴仓库链接。"))
         }
         return (items, nil)
     }
@@ -204,24 +204,24 @@ struct SearchView: View {
     }
 
     enum Segment: String, CaseIterable, Identifiable {
-        case external = "外部搜索"
-        case internalSearch = "内部搜索"
+        case external = L10n.t("外部搜索")
+        case internalSearch = L10n.t("内部搜索")
         var id: String { rawValue }
     }
 
     /// 搜索框占位文案随分段切换（单独成属性，避免 body 内三元推断加重类型检查）。
     private var searchPrompt: Text {
         Text(segment == .external
-             ? "关键词、仓库链接或 owner/repo"
-             : "名称、Bundle ID 或仓库名")
+             ? L10n.t("关键词、仓库链接或 owner/repo")
+             : L10n.t("名称、Bundle ID 或仓库名"))
     }
 
     /// 顶部分段选择器 + 对应说明条（拆出 body，降低单表达式类型检查负担）。
     @ViewBuilder
     private var segmentHeader: some View {
-        Picker("搜索范围", selection: $segment) {
+        Picker(L10n.t("搜索范围"), selection: $segment) {
             ForEach(Segment.allCases) { option in
-                Text(option.rawValue).tag(option)
+                Text(L10n.t(option.rawValue)).tag(option)
             }
         }
         .pickerStyle(.segmented)
@@ -254,7 +254,7 @@ struct SearchView: View {
             .background(Color(.systemGroupedBackground))
             .toolbarBackground(.regularMaterial, for: .tabBar)
             .toolbarBackground(.visible, for: .tabBar)
-            .navigationTitle("搜索")
+            .navigationTitle(L10n.t("搜索"))
             .searchable(text: $viewModel.query, prompt: searchPrompt)
             .onAppear { consumePendingSearch() }
             .onChange(of: router.pendingSearchQuery) { _ in consumePendingSearch() }
@@ -285,34 +285,34 @@ struct SearchView: View {
                     loadDownloadIPAInfos()
                 }
             }
-            .confirmationDialog("清空全部搜索历史？", isPresented: $showClearHistoryConfirm,
+            .confirmationDialog(L10n.t("清空全部搜索历史？"), isPresented: $showClearHistoryConfirm,
                                 titleVisibility: .visible) {
-                Button("清空所有历史", role: .destructive) { viewModel.clearHistory() }
-                Button("取消", role: .cancel) {}
+                Button(L10n.t("清空所有历史"), role: .destructive) { viewModel.clearHistory() }
+                Button(L10n.t("取消"), role: .cancel) {}
             } message: {
-                Text("共 \(viewModel.history.count) 条记录，清空后无法恢复。")
+                Text(L10n.f("共 %@ 条记录，清空后无法恢复。", String(describing: viewModel.history.count)))
             }
-            .confirmationDialog("清空全部内部搜索历史？",
+            .confirmationDialog(L10n.t("清空全部内部搜索历史？"),
                                 isPresented: $showClearInternalHistoryConfirm,
                                 titleVisibility: .visible) {
-                Button("清空所有历史", role: .destructive) {
+                Button(L10n.t("清空所有历史"), role: .destructive) {
                     internalHistory.clear()
                 }
-                Button("取消", role: .cancel) {}
+                Button(L10n.t("取消"), role: .cancel) {}
             } message: {
-                Text("共 \(internalHistory.entries.count) 条记录，清空后无法恢复。")
+                Text(L10n.f("共 %@ 条记录，清空后无法恢复。", String(describing: internalHistory.entries.count)))
             }
-            .alert("提示", isPresented: Binding(
+            .alert(L10n.t("提示"), isPresented: Binding(
                 get: { viewModel.errorMessage != nil },
                 set: { if !$0 { viewModel.errorMessage = nil } }
             )) {
                 if (viewModel.errorMessage ?? "").contains("额度") {
-                    Button("去设置填 Token") {
+                    Button(L10n.t("去设置填 Token")) {
                         viewModel.errorMessage = nil
                         settings.selectedTab = 4
                     }
                 }
-                Button("知道了", role: .cancel) { viewModel.errorMessage = nil }
+                Button(L10n.t("知道了"), role: .cancel) { viewModel.errorMessage = nil }
             } message: {
                 Text(viewModel.errorMessage ?? "")
             }
@@ -328,10 +328,10 @@ struct SearchView: View {
                 .font(.caption)
                 .foregroundStyle(.blue)
             VStack(alignment: .leading, spacing: 2) {
-                Text("外部搜索 · GitHub")
+                Text(L10n.t("外部搜索 · GitHub"))
                     .font(.caption.weight(.bold))
                     .foregroundStyle(.blue)
-                Text("搜索 App 以外的 GitHub 仓库/项目；也可粘贴仓库链接或 owner/repo 直接添加。结果只显示已确认最新 Release 带 IPA 的项目，没有 IPA 的会被过滤。")
+                Text(L10n.t("搜索 App 以外的 GitHub 仓库/项目；也可粘贴仓库链接或 owner/repo 直接添加。结果只显示已确认最新 Release 带 IPA 的项目，没有 IPA 的会被过滤。"))
                     .font(.subheadline)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -352,10 +352,10 @@ struct SearchView: View {
                 .font(.caption)
                 .foregroundStyle(.teal)
             VStack(alignment: .leading, spacing: 2) {
-                Text("内部搜索 · 本机")
+                Text(L10n.t("内部搜索 · 本机"))
                     .font(.caption.weight(.bold))
                     .foregroundStyle(.teal)
-                Text("只搜本机已添加软件源的应用、已下载、收藏/监控项目，不联网。输入名称、Bundle ID 或仓库名即时出结果。")
+                Text(L10n.t("只搜本机已添加软件源的应用、已下载、收藏/监控项目，不联网。输入名称、Bundle ID 或仓库名即时出结果。"))
                     .font(.subheadline)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -376,7 +376,7 @@ struct SearchView: View {
         if viewModel.isSearching {
             VStack(spacing: 12) {
                 ProgressView()
-                Text("正在搜索并验证 IPA 资产…")
+                Text(L10n.t("正在搜索并验证 IPA 资产…"))
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
             }
@@ -423,8 +423,8 @@ struct SearchView: View {
             ScrollView {
                 EmptyStateView(
                     icon: "magnifyingglass",
-                    title: viewModel.hasSearched ? "没有结果" : "搜索 IPA 项目",
-                    message: "输入关键词搜索 GitHub，只显示最新 Release 带 IPA 的项目；也可以直接粘贴仓库链接或 owner/repo 手动添加。"
+                    title: viewModel.hasSearched ? L10n.t("没有结果") : L10n.t("搜索 IPA 项目"),
+                    message: L10n.t("输入关键词搜索 GitHub，只显示最新 Release 带 IPA 的项目；也可以直接粘贴仓库链接或 owner/repo 手动添加。")
                 )
                 .padding(.top, 60)
             }
@@ -459,7 +459,7 @@ struct SearchView: View {
                                 Button(role: .destructive) {
                                     viewModel.removeHistory(item)
                                 } label: {
-                                    Label("删除", systemImage: "trash")
+                                    Label(L10n.t("删除"), systemImage: "trash")
                                 }
                             }
                             .listRowBackground(Color.clear)
@@ -470,14 +470,14 @@ struct SearchView: View {
             } header: {
                 VStack(alignment: .leading, spacing: 4) {
                     HStack {
-                        Text("搜索历史（\(viewModel.history.count)）")
+                        Text(L10n.f("搜索历史（%@）", String(describing: viewModel.history.count)))
                         Spacer()
-                        Button("清空所有历史", role: .destructive) {
+                        Button(L10n.t("清空所有历史"), role: .destructive) {
                             showClearHistoryConfirm = true
                         }
                         .font(.caption.weight(.semibold))
                     }
-                    Text("历史记录保存的是当时搜索结果的快照。点开后会按原关键词重新联网刷新，显示最新结果；无网络时显示保存的快照，标注时间为快照保存时间，可能不是最新结果。")
+                    Text(L10n.t("历史记录保存的是当时搜索结果的快照。点开后会按原关键词重新联网刷新，显示最新结果；无网络时显示保存的快照，标注时间为快照保存时间，可能不是最新结果。"))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
@@ -518,7 +518,7 @@ struct SearchView: View {
             Button(role: .destructive) {
                 viewModel.removeHistory(item)
             } label: {
-                Label("清除本条记录", systemImage: "trash")
+                Label(L10n.t("清除本条记录"), systemImage: "trash")
             }
         }
     }
@@ -527,9 +527,9 @@ struct SearchView: View {
     /// 旧版本记录无元数据时如实标注未知。
     private func historyMetaText(_ item: StoreItem) -> String {
         if let meta = viewModel.meta(for: item) {
-            return "关键词「\(meta.query)」· 快照保存于 \(SearchHistoryTime.text(meta.savedAt))"
+            return L10n.f("关键词「%@」· 快照保存于 %@", String(describing: meta.query), String(describing: SearchHistoryTime.text(meta.savedAt)))
         }
-        return "快照保存时间未知（旧版本记录）· 点开按仓库名重新联网刷新"
+        return L10n.t("快照保存时间未知（旧版本记录）· 点开按仓库名重新联网刷新")
     }
 
     // MARK: - 内部搜索（只查本机，输入即出结果）
@@ -558,8 +558,8 @@ struct SearchView: View {
                 ScrollView {
                     EmptyStateView(
                         icon: "internaldrive",
-                        title: "搜索本机应用",
-                        message: "本机现有：已添加源应用 \(localSourceAppCount) 个、已下载 \(library.downloads.count) 个、收藏/监控 \(library.tracked.count) 个。输入名称、Bundle ID 或仓库名即时搜索，不联网。"
+                        title: L10n.t("搜索本机应用"),
+                        message: L10n.f("本机现有：已添加源应用 %@ 个、已下载 %@ 个、收藏/监控 %@ 个。输入名称、Bundle ID 或仓库名即时搜索，不联网。", String(describing: localSourceAppCount), String(describing: library.downloads.count), String(describing: library.tracked.count))
                     )
                     .padding(.top, 60)
                 }
@@ -568,10 +568,10 @@ struct SearchView: View {
                     VStack(spacing: 14) {
                         EmptyStateView(
                             icon: "magnifyingglass",
-                            title: "本地没有找到",
-                            message: "内部搜索只查已添加源应用、已下载、收藏/监控项目。换个名称、Bundle ID 或仓库名试试，或切到外部搜索去 GitHub 找。"
+                            title: L10n.t("本地没有找到"),
+                            message: L10n.t("内部搜索只查已添加源应用、已下载、收藏/监控项目。换个名称、Bundle ID 或仓库名试试，或切到外部搜索去 GitHub 找。")
                         )
-                        Button("切到外部搜索") {
+                        Button(L10n.t("切到外部搜索")) {
                             segment = .external
                         }
                         .buttonStyle(.borderedProminent)
@@ -615,10 +615,10 @@ struct SearchView: View {
                     }
                 }
             } header: {
-                Text("本地结果（\(total)）")
+                Text(L10n.f("本地结果（%@）", String(describing: total)))
             } footer: {
                 if total > results.count {
-                    Text("结果较多，仅显示前 \(results.count) 条，请细化关键词。")
+                    Text(L10n.f("结果较多，仅显示前 %@ 条，请细化关键词。", String(describing: results.count)))
                 }
             }
         }
@@ -723,7 +723,7 @@ struct SearchView: View {
                                         Button(role: .destructive) {
                                             internalHistory.remove(record)
                                         } label: {
-                                            Label("清除本条记录", systemImage: "trash")
+                                            Label(L10n.t("清除本条记录"), systemImage: "trash")
                                         }
                                     }
                                     .frame(maxWidth: .infinity,
@@ -745,14 +745,14 @@ struct SearchView: View {
                                 Button(role: .destructive) {
                                     internalHistory.remove(record)
                                 } label: {
-                                    Label("清除本条记录", systemImage: "trash")
+                                    Label(L10n.t("清除本条记录"), systemImage: "trash")
                                 }
                             }
                             .swipeActions(edge: .trailing) {
                                 Button(role: .destructive) {
                                     internalHistory.remove(record)
                                 } label: {
-                                    Label("删除", systemImage: "trash")
+                                    Label(L10n.t("删除"), systemImage: "trash")
                                 }
                             }
                             .listRowBackground(Color.clear)
@@ -763,9 +763,9 @@ struct SearchView: View {
                 }
             } header: {
                 HStack {
-                    Text("搜索历史（\(internalHistory.entries.count)）")
+                    Text(L10n.f("搜索历史（%@）", String(describing: internalHistory.entries.count)))
                     Spacer()
-                    Button("清空所有历史", role: .destructive) {
+                    Button(L10n.t("清空所有历史"), role: .destructive) {
                         showClearInternalHistoryConfirm = true
                     }
                     .font(.caption.weight(.semibold))
@@ -928,8 +928,8 @@ struct SearchView: View {
                     merge(LocalSearchEntry(
                         id: "tracked|\(item.id)",
                         title: item.repoFullName,
-                        subtitle: item.bundleIdentifier.map { "\($0) · 软件源已删除" }
-                            ?? "软件源已删除",
+                        subtitle: item.bundleIdentifier.map { L10n.f("%@ · 软件源已删除", String(describing: $0)) }
+                            ?? L10n.t("软件源已删除"),
                         iconURL: item.avatarURL,
                         fallbackKey: item.repoFullName,
                         badges: [LocalBadge(text: "软件源已删除", color: .gray)] + badges,
@@ -989,8 +989,8 @@ struct SearchView: View {
                     merge(LocalSearchEntry(
                         id: "download|\(item.id)",
                         title: info?.displayName ?? item.repoFullName,
-                        subtitle: tag.isEmpty ? "软件源下载"
-                            : "软件源下载 · \(tag)",
+                        subtitle: tag.isEmpty ? L10n.t("软件源下载")
+                            : L10n.f("软件源下载 · %@", String(describing: tag)),
                         iconURL: item.avatarURL,
                         fallbackKey: item.repoFullName,
                         badges: [badge],
@@ -1059,7 +1059,7 @@ struct SearchView: View {
     /// 源名徽章截断，避免长源名把一行徽章挤爆。
     private static func truncatedBadge(_ name: String) -> String {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard trimmed.count > 14 else { return trimmed.isEmpty ? "软件源" : trimmed }
+        guard trimmed.count > 14 else { return trimmed.isEmpty ? L10n.t("软件源") : trimmed }
         return String(trimmed.prefix(14)) + "…"
     }
 }
@@ -1264,7 +1264,7 @@ private struct HistoryRefreshView: View {
             .padding(.vertical, 14)
         }
         .background(Color(.systemGroupedBackground))
-        .navigationTitle("搜索历史")
+        .navigationTitle(L10n.t("搜索历史"))
         .navigationBarTitleDisplayMode(.inline)
         .task { await refresh() }
     }
@@ -1272,7 +1272,7 @@ private struct HistoryRefreshView: View {
     private var loadingSection: some View {
         HStack(spacing: 10) {
             ProgressView().controlSize(.small)
-            Text("正在按原关键词「\(query)」重新联网刷新…")
+            Text(L10n.f("正在按原关键词「%@」重新联网刷新…", String(describing: query)))
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
         }
@@ -1281,9 +1281,9 @@ private struct HistoryRefreshView: View {
 
     private func freshHeader(count: Int, refreshedAt: Date) -> some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text("已按原关键词「\(query)」重新联网刷新")
+            Text(L10n.f("已按原关键词「%@」重新联网刷新", String(describing: query)))
                 .font(.subheadline.weight(.semibold))
-            Text("最新结果 \(count) 条 · 刷新于 \(SearchHistoryTime.text(refreshedAt))")
+            Text(L10n.f("最新结果 %@ 条 · 刷新于 %@", String(describing: count), String(describing: SearchHistoryTime.text(refreshedAt))))
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
@@ -1292,7 +1292,7 @@ private struct HistoryRefreshView: View {
 
     private func snapshotHeader(reason: String) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            Label("当前显示的是保存的快照，可能不是最新结果",
+            Label(L10n.t("当前显示的是保存的快照，可能不是最新结果"),
                   systemImage: "clock.arrow.circlepath")
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(.orange)
@@ -1301,15 +1301,15 @@ private struct HistoryRefreshView: View {
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             if let meta {
-                Text("快照保存于 \(SearchHistoryTime.text(meta.savedAt)) · 原关键词「\(meta.query)」")
+                Text(L10n.f("快照保存于 %@ · 原关键词「%@」", String(describing: SearchHistoryTime.text(meta.savedAt)), String(describing: meta.query)))
                     .font(.caption)
                     .foregroundStyle(.secondary)
             } else {
-                Text("快照保存时间未知（旧版本记录）")
+                Text(L10n.t("快照保存时间未知（旧版本记录）"))
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
-            Button("重新联网刷新") {
+            Button(L10n.t("重新联网刷新")) {
                 Task { await refresh() }
             }
             .buttonStyle(.borderedProminent)
@@ -1374,7 +1374,7 @@ private struct HistoryRefreshView: View {
             let outcome = try await SearchViewModel.performSearch(text: query)
             if let emptyMessage = outcome.emptyMessage {
                 phase = .snapshot(
-                    reason: "已联网刷新，但最新结果为空：\(emptyMessage)")
+                    reason: L10n.f("已联网刷新，但最新结果为空：%@", String(describing: emptyMessage)))
             } else {
                 phase = .fresh(outcome.items, Date())
                 viewModel.recordRefreshedHistory(outcome.items, query: query)
@@ -1384,7 +1384,7 @@ private struct HistoryRefreshView: View {
         } catch {
             let message = (error as? LocalizedError)?.errorDescription
                 ?? error.localizedDescription
-            phase = .snapshot(reason: "联网刷新失败：\(message)")
+            phase = .snapshot(reason: L10n.f("联网刷新失败：%@", String(describing: message)))
         }
     }
 }

@@ -239,6 +239,10 @@ final class StoreViewModel: ObservableObject {
         }
         // AltGallery 入池与 GitHub 刷新并行：raw 文件不占 API 额度，
         // 失败静默（见 refreshAltGalleryPool），不影响现有池展示。
+        // 推荐页缓存（v1.5.7）：先显上次完整列表秒开，后台静默更新。
+        if recommendedItems.isEmpty, let cached = RecommendedCache.load() {
+            recommendedItems = cached
+        }
         async let alt: Void = refreshAltGalleryPool()
         async let hot: Void = refreshHot()
         async let rec: Void = refreshRecommended()
@@ -250,7 +254,7 @@ final class StoreViewModel: ObservableObject {
     func refreshCurrent() async {
         switch track {
         case .hot: await refreshHot(force: true)
-        case .recommended: await refreshRecommended()
+        case .recommended: await refreshRecommended(force: true)
         case .sources: break // 软件源页自带下拉刷新（SourceStore.refreshAllEnabled）
         }
     }
@@ -1522,56 +1526,97 @@ final class StoreViewModel: ObservableObject {
 
     // MARK: - 少年歌行pro推荐
 
-    func refreshRecommended() async {
+    /// force=true 为用户下拉刷新：强制联网，失败时提示；
+    /// 后台静默更新（force=false）失败/限流一律保留缓存不打扰。
+    func refreshRecommended(force: Bool = false) async {
         if let running = recommendedRefreshTask {
             await running.value
-            return
+            if !force { return }
+            // 下拉刷新撞上后台更新：等它结束后再强制跑一轮，
+            // 保证手动刷新一定拿到最新结果。
         }
         let task = Task { [weak self] in
             guard let self else { return }
-            await self.performRefreshRecommended()
+            await self.performRefreshRecommended(force: force)
             self.recommendedRefreshTask = nil
         }
         recommendedRefreshTask = task
         await task.value
     }
 
-    private func performRefreshRecommended() async {
-        isLoadingRecommended = true
+    private func performRefreshRecommended(force: Bool) async {
+        // 有缓存时后台更新不转圈，列表直接可看；无缓存或手动刷新才显示加载态。
+        isLoadingRecommended = recommendedItems.isEmpty || force
         defer { isLoadingRecommended = false }
         let includePrerelease = AppSettings.shared.includePrerelease
+        let hasCache = !recommendedItems.isEmpty
 
         let recommendations: [Recommendation]
         if let fetched = try? await api.fetchRecommendations(), !fetched.isEmpty {
             recommendations = fetched
+        } else if hasCache {
+            return // 拉不到新名单：保留缓存列表，静默结束
         } else if let bundled = Self.bundledRecommendations() {
             recommendations = bundled
         } else {
             recommendations = []
         }
 
-        var items: [StoreItem] = []
-        for rec in recommendations {
-            do {
-                let repo = try await api.repository(owner: rec.owner, repo: rec.repo)
-                if var item = try await api.verifiedStoreItem(repo: repo, includePrerelease: includePrerelease) {
-                    item.recommendationNote = rec.note
-                    item.recommendationCategory = rec.category
-                    items.append(item)
+        // 并发验证（v1.5.7，旧版 13 项串行）：每批 5 个，结果按名单顺序回填。
+        var slots: [StoreItem?] = Array(repeating: nil, count: recommendations.count)
+        var rateLimited = false
+        var index = 0
+        while index < recommendations.count {
+            let batch = Array(recommendations[index..<min(index + 5, recommendations.count)])
+            let base = index
+            index += batch.count
+            let api = self.api
+            let results = await withTaskGroup(of: (Int, StoreItem?, Bool).self) { group in
+                for (offset, rec) in batch.enumerated() {
+                    group.addTask {
+                        do {
+                            let repo = try await api.repository(owner: rec.owner, repo: rec.repo)
+                            if var item = try await api.verifiedStoreItem(repo: repo, includePrerelease: includePrerelease) {
+                                item.recommendationNote = rec.note
+                                item.recommendationCategory = rec.category
+                                return (base + offset, item, false)
+                            }
+                            return (base + offset, nil, false)
+                        } catch let error as GitHubAPIError {
+                            if case .rateLimited = error {
+                                return (base + offset, nil, true)
+                            }
+                            return (base + offset, nil, false)
+                        } catch {
+                            return (base + offset, nil, false)
+                        }
+                    }
                 }
-            } catch is CancellationError {
-                return
-            } catch let error as GitHubAPIError {
-                if case .rateLimited = error {
-                    errorMessage = error.errorDescription
-                    break
-                }
-                continue
-            } catch {
-                continue
+                var collected: [(Int, StoreItem?, Bool)] = []
+                for await result in group { collected.append(result) }
+                return collected
             }
+            for (slot, item, limited) in results {
+                slots[slot] = item
+                if limited { rateLimited = true }
+            }
+            if rateLimited { break }
         }
-        if !items.isEmpty || recommendedItems.isEmpty {
+        let items = slots.compactMap { $0 }
+
+        if rateLimited {
+            // 限流：有缓存保留缓存；手动刷新或无缓存时才提示。
+            if force || !hasCache {
+                errorMessage = GitHubAPIError.rateLimited(resetAt: nil).errorDescription
+            }
+            if hasCache { return }
+        }
+        if !items.isEmpty {
+            if items != recommendedItems {
+                recommendedItems = items
+            }
+            RecommendedCache.save(items)
+        } else if recommendedItems.isEmpty {
             recommendedItems = items
         }
     }
@@ -1810,5 +1855,55 @@ enum HotCache {
             return []
         }
         return repos
+    }
+}
+
+// MARK: - 少年歌行pro推荐本地缓存（v1.5.7）
+
+/// 完整推荐列表落盘：进页先显缓存秒开，后台静默更新替换。
+/// 结构带时间戳；新字段 decodeIfPresent 兼容，旧缓存解码失败
+/// 只当无缓存处理，不影响联网刷新。
+enum RecommendedCache {
+    private struct Payload: Codable {
+        var savedAt: Date?
+        var items: [StoreItem]?
+
+        enum CodingKeys: String, CodingKey { case savedAt, items }
+
+        init(savedAt: Date, items: [StoreItem]) {
+            self.savedAt = savedAt
+            self.items = items
+        }
+
+        init(from decoder: Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            savedAt = try container.decodeIfPresent(Date.self, forKey: .savedAt)
+            items = try container.decodeIfPresent([StoreItem].self, forKey: .items)
+        }
+    }
+
+    private static var fileURL: URL {
+        let dir = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+        return dir.appendingPathComponent("recommended-items-cache.json")
+    }
+
+    static func save(_ items: [StoreItem]) {
+        guard !items.isEmpty else { return }
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        if let data = try? encoder.encode(Payload(savedAt: Date(), items: items)) {
+            try? data.write(to: fileURL, options: .atomic)
+        }
+    }
+
+    static func load() -> [StoreItem]? {
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        guard let data = try? Data(contentsOf: fileURL),
+              let payload = try? decoder.decode(Payload.self, from: data),
+              let items = payload.items, !items.isEmpty else {
+            return nil
+        }
+        return items
     }
 }

@@ -69,7 +69,8 @@ struct Badge: View {
     var color: Color = .accentColor
 
     var body: some View {
-        Text(text)
+        // 徽章内部文本保持中文标识（快照/配色靠它），只在显示层翻译。
+        Text(L10n.t(text))
             .font(.caption2.weight(.semibold))
             .padding(.horizontal, 7)
             .padding(.vertical, 3)
@@ -159,7 +160,7 @@ struct StoreCard: View {
                 if item.isRecommended {
                     Image(systemName: "seal.fill")
                         .foregroundStyle(.orange)
-                        .accessibilityLabel("少年歌行pro推荐")
+                        .accessibilityLabel(L10n.t("少年歌行pro推荐"))
                 }
             }
 
@@ -176,7 +177,7 @@ struct StoreCard: View {
                         .font(.caption)
                         .foregroundStyle(.orange)
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("少年歌行pro推荐")
+                        Text(L10n.t("少年歌行pro推荐"))
                             .font(.caption.weight(.bold))
                             .foregroundStyle(.orange)
                         Text(note)
@@ -195,10 +196,10 @@ struct StoreCard: View {
                     Badge(text: Format.fileSize(asset.size), color: .teal)
                 }
                 if item.ipaAssets.count > 1 {
-                    Badge(text: "\(item.ipaAssets.count) 个 IPA", color: .purple)
+                    Badge(text: L10n.f("%@ 个 IPA", String(describing: item.ipaAssets.count)), color: .purple)
                 }
                 if item.release.prerelease {
-                    Badge(text: "预发布", color: .orange)
+                    Badge(text: L10n.t("预发布"), color: .orange)
                 }
                 if let category = item.recommendationCategory {
                     Badge(text: category, color: .pink)
@@ -211,7 +212,7 @@ struct StoreCard: View {
                 }
                 Spacer()
                 if let updated = Format.relativeDate(item.release.publishedAt) {
-                    Text("\(updated)更新")
+                    Text(L10n.f("%@更新", String(describing: updated)))
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                 }
@@ -309,10 +310,10 @@ struct ProjectDetailLoaderView: View {
                 VStack(spacing: 14) {
                     EmptyStateView(
                         icon: "exclamationmark.triangle",
-                        title: "无法打开项目详情",
+                        title: L10n.t("无法打开项目详情"),
                         message: errorMessage
                     )
-                    Button("重试") {
+                    Button(L10n.t("重试")) {
                         Task { await load() }
                     }
                     .buttonStyle(.borderedProminent)
@@ -324,7 +325,7 @@ struct ProjectDetailLoaderView: View {
             } else {
                 VStack(spacing: 12) {
                     ProgressView()
-                    Text("正在加载 \(fullName)…")
+                    Text(L10n.f("正在加载 %@…", String(describing: fullName)))
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                 }
@@ -354,7 +355,7 @@ struct ProjectDetailLoaderView: View {
                 includePrerelease: AppSettings.shared.includePrerelease) {
                 item = loaded
             } else {
-                errorMessage = "\(fullName) 的最新 Release 没有 IPA 资产，已按规则过滤，无法打开版本下载详情。"
+                errorMessage = L10n.f("%@ 的最新 Release 没有 IPA 资产，已按规则过滤，无法打开版本下载详情。", String(describing: fullName))
             }
         } catch is CancellationError {
             // 页面已离开，静默。

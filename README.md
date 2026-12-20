@@ -1,5 +1,7 @@
 <div align="center">
 
+简体中文 | [繁體中文](README.zh-Hant.md) | [English](README.en.md)
+
 <img src="Getipa/Assets.xcassets/AppIcon.appiconset/AppIcon-180.png" alt="Getipa" width="128">
 
 # Getipa
@@ -13,7 +15,7 @@
 [![License](https://img.shields.io/badge/License-Apache--2.0-blue?style=for-the-badge)](https://github.com/sngxpro3/Getipa)
 [![Stars](https://img.shields.io/github/stars/sngxpro3/Getipa?style=for-the-badge&color=f59e0b)](https://github.com/sngxpro3/Getipa/stargazers)
 
-当前版本 **v1.5.6 (38)** · 开发者 **公众号少年歌行pro**
+当前版本 **v1.5.7 (39)** · 开发者 **公众号少年歌行pro**
 
 > 📢 **欢迎加入少年歌行 Telegram 频道：[@sngxpost](https://t.me/sngxpost)**
 > 频道持续更新 iOS 开源项目、IPA 分享、工具资讯与教程，Getipa 新版本第一时间发布。
@@ -47,7 +49,8 @@
 | | 功能 | 一句话 |
 |---|---|---|
 | 🔥 | **热门精选** | 热度筛选 + IPA 验证，换一批不重复 |
-| ⭐ | **少年歌行pro推荐** | 人工推荐，远程清单实时更新 |
+| ⭐ | **少年歌行pro推荐** | 人工推荐，远程清单实时更新，本地缓存秒开 |
+| 🌐 | **多语言** | 简体中文 / 繁體中文 / English，默认跟随系统 |
 | 🔍 | **搜索** | 只显示确认有 IPA 的项目 |
 | 📥 | **本地下载** | 分块并行 + SHA256 校验 |
 | 🔔 | **更新监控** | 自动监控，后台检查 + 通知点名 |
@@ -72,6 +75,13 @@
   - 启动拉取 `recommendations.json`
   - 卡片带推荐标识与推荐语
   - 改 JSON 即更新，无需发新版
+  - 本地缓存秒开，后台静默更新，下拉强制刷新（v1.5.7）
+
+- 🌐 **多语言**（v1.5.7）
+  - 简体中文 / 繁體中文 / English，默认跟随系统语言
+  - 设置 → 语言可手动选择，立即生效
+  - 高频界面全覆盖；推荐语、软件源内容与通知暂不翻译
+  - 日语 / 韩语下一批补齐
 
 ---
 
@@ -288,10 +298,10 @@
 自带 3 条可选示例前缀（设置页点选自动填入）：
 
 - `https://gh-proxy.com/`
-- `https://gh-proxy.net/`
+- `https://gh.noki.icu/`
 - `https://gh-proxy.org/`
 
-维护约定：每次发布新版本前，用真实 Release 资产逐条实测以上前缀可用性（下载内容与原链接一致才算可用），失效的更换为新的可用前缀（最近实测：2026-12-19，ghproxy.net 超时失效已替换为 gh-proxy.net，三条均可用）。
+维护约定：每次发布新版本前，用真实 Release 资产逐条实测以上前缀可用性（下载内容与原链接一致才算可用），失效的更换为新的可用前缀（最近实测：2026-12-21，gh-proxy.net 返回错误页已替换为 gh.noki.icu，三条均可用、内容哈希与直连一致）。
 
 > 安全提示：镜像服务器能看到并可能篡改下载内容，请只使用你信任的镜像。Getipa 本地下载与 LCSign 导入都会做 SHA256 校验，校验不符时会警告或拒绝导入。
 
@@ -347,6 +357,13 @@ Getipa 通过 `LSApplicationQueriesSchemes`（含 `loadcontroller`）检测 LCSi
 ## 📝 更新日志
 
 > 维护约定：每个版本发布时在此逐项详细记录新增功能与优化（中文条目、写清用户可见的变化），便于转发与抄录；新版本条目加在最上方，历史条目不删改。
+
+### v1.5.7 (39)
+
+- 🌐 **多语言第一批**：新增简体中文 / 繁體中文 / English 界面，默认跟随系统语言，设置 → 语言可手动选择并立即生效。覆盖主界面、商店/推荐、详情、下载、收藏/监控、搜索与设置主干等高频界面（约 400 条文案）；推荐语、软件源内容、桌宠、分享导入页与通知暂不翻译，日语/韩语下一批补齐
+- ⭐ **少年歌行pro推荐本地缓存**：完整推荐列表落盘缓存，进页先显缓存秒开、后台静默更新有变化才替换；下拉刷新强制联网；断网/限流保留缓存不清空、不打扰；13 项验证由串行改并发，后台更新更快
+- 📖 **README 多语言**：主页顶部可切换简体中文 / 繁體中文 / English，各语言独立页面互跳（日语/韩语随下一批）
+- 🪞 **镜像复测**：2026-12-21 实测 gh-proxy.net 返回错误页已失效，替换为 gh.noki.icu（206、内容哈希与直连一致）；gh-proxy.com、gh-proxy.org 正常
 
 ### v1.5.6 (38)
 

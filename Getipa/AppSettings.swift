@@ -1,4 +1,5 @@
 import Foundation
+import CryptoKit
 
 /// 全局设置。Token 存 Keychain，其余存 UserDefaults。
 @MainActor
@@ -203,7 +204,7 @@ enum DisplayMirror {
                 request.setValue("no-cache", forHTTPHeaderField: "Cache-Control")
                 request.setValue("no-cache", forHTTPHeaderField: "Pragma")
             }
-            request.setValue("Getipa/1.5.8 (iOS)", forHTTPHeaderField: "User-Agent")
+            request.setValue("Getipa/1.5.9 (iOS)", forHTTPHeaderField: "User-Agent")
             do {
                 let (data, response) = try await URLSession.shared.data(for: request)
                 if let http = response as? HTTPURLResponse, http.statusCode == 200 {
@@ -1049,7 +1050,12 @@ enum AltSourceExportError: LocalizedError {
 /// 不编造下载链接；无可用直链的跳过计数，无可导出项不生成空文件。
 @MainActor
 enum AltSourceExporter {
-    static func exportToTempFile(library: LibraryStore) throws -> AltSourceExportResult {
+    /// 组装源 JSON 数据（本地导出与在线订阅共用同一口径）：
+    /// 规范化编码（sortedKeys）保证内容指纹稳定；
+    /// 无可导出项目时抛错，调用方不得覆盖已有在线源。
+    static func makeExportData(library: LibraryStore) throws
+        -> (data: Data, exportedCount: Int, skippedCount: Int,
+            derivedBundleIDCount: Int) {
         var appsByKey: [String: SourceApp] = [:]
         var appsByBundleID: [String: SourceApp] = [:]
         var sourceNamesByURL: [String: String] = [:]
@@ -1079,6 +1085,13 @@ enum AltSourceExporter {
         } catch {
             throw AltSourceExportError.writeFailed(error.localizedDescription)
         }
+        return (data, built.file.apps.count, built.skippedCount,
+                built.derivedBundleIDCount)
+    }
+
+    static func exportToTempFile(library: LibraryStore) throws -> AltSourceExportResult {
+        let built = try makeExportData(library: library)
+        let data = built.data
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.dateFormat = "yyyyMMdd-HHmmss"
@@ -1092,7 +1105,7 @@ enum AltSourceExporter {
         }
         return AltSourceExportResult(
             url: url,
-            exportedCount: built.file.apps.count,
+            exportedCount: built.exportedCount,
             skippedCount: built.skippedCount,
             derivedBundleIDCount: built.derivedBundleIDCount)
     }
@@ -1290,5 +1303,417 @@ enum AltSourceExporter {
         let formatter = ISO8601DateFormatter()
         formatter.formatOptions = [.withInternetDateTime]
         return formatter.string(from: date)
+    }
+}
+
+// MARK: - 在线订阅源（v1.5.9）
+
+/// 在线订阅源托管方式：免登录（默认，一步生成）/ GitHub Gist
+/// （设置里自行启用，复用钥匙串 Token，secret Gist 固定 raw 链接）。
+enum OnlineSourceHosting: String, Codable {
+    case anonymous
+    case gist
+}
+
+/// 在线源状态（设备专属，存 UserDefaults，不进配置备份）：
+/// 托管方式、订阅地址、托管 id、内容指纹、上次同步时间与失败原因。
+struct OnlineSourceState: Codable {
+    var hosting: OnlineSourceHosting
+    var urlString: String
+    var remoteID: String
+    var owner: String?
+    var fingerprint: String
+    var lastSyncAt: Date?
+    var lastError: String?
+}
+
+enum OnlineSourceError: LocalizedError {
+    case busy
+    case http(Int, String)
+    case network(String)
+    case invalidResponse(String)
+    case missingToken
+    case gistScopeMissing
+    case tokenInvalid
+
+    var errorDescription: String? {
+        switch self {
+        case .busy:
+            return L10n.t("在线源正在同步，请稍候再试。")
+        case .http(let status, let service):
+            return L10n.f("%@ 返回 HTTP %@，在线源未更新，请稍后重试。",
+                          service, String(status))
+        case .network(let detail):
+            return L10n.f("网络请求失败：%@。在线源未更新，请检查网络后重试。", detail)
+        case .invalidResponse(let service):
+            return L10n.f("%@ 返回内容无法识别，在线源未生成，请稍后重试。", service)
+        case .missingToken:
+            return L10n.t("使用 GitHub Gist 托管需要先在上方填入 GitHub Token，并确保它勾选了 gist 权限。Token 只存在本机钥匙串，不要发给任何人。")
+        case .gistScopeMissing:
+            return L10n.t("当前 GitHub Token 没有 gist 权限，无法创建 Gist。请到 GitHub 的 Token 设置里给它勾选 gist（或新建一个带 gist 权限的 Token），再回这里把新 Token 保存到钥匙串后重试。不要把 Token 发给任何人。")
+        case .tokenInvalid:
+            return L10n.t("GitHub Token 已失效或无权访问，请在上方重新保存一个带 gist 权限的 Token 后重试。")
+        }
+    }
+}
+
+/// 在线订阅源管理：把监控项目源 JSON 托管成固定链接，
+/// 内容变化时自动同步（指纹判定 + 节流），生成后自动挂载进
+/// 自己的自定义源列表。源内容复用 AltSourceExporter 口径，
+/// 只含应用与下载直链，Token 永不进源 JSON / 备份 / 日志。
+@MainActor
+final class OnlineSourceManager: ObservableObject {
+    static let shared = OnlineSourceManager()
+
+    @Published private(set) var state: OnlineSourceState?
+    @Published private(set) var isWorking = false
+    /// 是否用 GitHub Gist 托管（设置开关，默认关 = 免登录）。
+    @Published var useGist: Bool {
+        didSet {
+            UserDefaults.standard.set(useGist, forKey: "onlineSourceUseGist")
+        }
+    }
+    private var lastAutoAttemptAt: Date?
+
+    private static let stateKey = "onlineSourceStateV1"
+    nonisolated private static let anonymousBase = "https://superjsonblob.com/api/jsonBlob"
+    nonisolated private static let gistFileName = "getipa-source.json"
+
+    private init() {
+        useGist = UserDefaults.standard.bool(forKey: "onlineSourceUseGist")
+        if let data = UserDefaults.standard.data(forKey: Self.stateKey) {
+            let decoder = JSONDecoder()
+            decoder.dateDecodingStrategy = .iso8601
+            state = try? decoder.decode(OnlineSourceState.self, from: data)
+        }
+    }
+
+    var desiredHosting: OnlineSourceHosting { useGist ? .gist : .anonymous }
+    /// 已生成且托管方式与开关不一致：下一次生成会切换并产生新链接。
+    var hostingMismatch: Bool {
+        guard let state else { return false }
+        return state.hosting != desiredHosting
+    }
+
+    private func persistState() {
+        if let state {
+            let encoder = JSONEncoder()
+            encoder.dateEncodingStrategy = .iso8601
+            if let data = try? encoder.encode(state) {
+                UserDefaults.standard.set(data, forKey: Self.stateKey)
+            }
+        } else {
+            UserDefaults.standard.removeObject(forKey: Self.stateKey)
+        }
+    }
+
+    // MARK: 纯逻辑（便于单测）
+
+    /// 内容指纹：规范化源 JSON 的 SHA256 十六进制。
+    nonisolated static func fingerprint(of data: Data) -> String {
+        SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+    }
+
+    /// Gist 固定 raw 订阅地址（不带 commit，更新内容链接不变）。
+    nonisolated static func gistRawURL(owner: String, gistID: String) -> String {
+        "https://gist.githubusercontent.com/\(owner)/\(gistID)/raw/\(gistFileName)"
+    }
+
+    nonisolated static func anonymousURL(id: String) -> String {
+        "\(anonymousBase)/\(id)"
+    }
+
+    /// 从创建响应解析免登录托管 id：优先 Location 头的末段，
+    /// 其次响应 JSON 的 id / _id 字段；解析不到返回 nil。
+    nonisolated static func anonymousID(
+        locationHeader: String?, body: Data) -> String? {
+        if let locationHeader,
+           let url = URL(string: locationHeader),
+           let last = url.pathComponents.last,
+           !last.isEmpty, last != "jsonBlob" {
+            return last
+        }
+        if let object = try? JSONSerialization.jsonObject(with: body)
+            as? [String: Any] {
+            for key in ["id", "_id"] {
+                if let value = object[key] as? String, !value.isEmpty {
+                    return value
+                }
+                if let value = object[key] as? NSNumber {
+                    return value.stringValue
+                }
+            }
+        }
+        return nil
+    }
+
+    /// X-OAuth-Scopes 是否含 gist。细粒度 Token 可能不返回该头，
+    /// 调用方对「无此头」放行、靠创建结果判定。
+    nonisolated static func scopesContainGist(_ header: String?) -> Bool {
+        guard let header else { return false }
+        return header.split(separator: ",")
+            .map { $0.trimmingCharacters(in: .whitespaces).lowercased() }
+            .contains("gist")
+    }
+
+    // MARK: 生成 / 同步
+
+    /// 手动生成或立即同步，返回给用户看的摘要；失败抛错且不覆盖旧链接。
+    func generateOrSync() async throws -> String {
+        try await perform(manual: true)
+    }
+
+    /// 自动同步（App 回前台 / 设置页出现时调用）：无在线源、
+    /// 托管方式已切换待手动确认、或距上次自动尝试太近时直接跳过；
+    /// 内容指纹未变不上传；失败只记状态行，不弹窗打扰。
+    func syncIfNeeded() async {
+        guard state != nil, !hostingMismatch, !isWorking else { return }
+        if let last = lastAutoAttemptAt,
+           Date().timeIntervalSince(last) < 120 { return }
+        lastAutoAttemptAt = Date()
+        _ = try? await perform(manual: false)
+    }
+
+    private func perform(manual: Bool) async throws -> String {
+        guard !isWorking else { throw OnlineSourceError.busy }
+        // 先组装内容：无可导出项目时在这里抛错，不覆盖已有在线源。
+        let built = try AltSourceExporter.makeExportData(
+            library: LibraryStore.shared)
+        let fingerprint = Self.fingerprint(of: built.data)
+        let desired = desiredHosting
+        if let current = state, current.hosting == desired,
+           current.fingerprint == fingerprint {
+            return L10n.f(
+                "在线源内容无变化，无需同步：共 %@ 个应用。链接保持不变。",
+                String(built.exportedCount))
+        }
+        isWorking = true
+        defer { isWorking = false }
+        do {
+            let previous = state
+            let switched = previous != nil && previous?.hosting != desired
+            var linkChanged = false
+            let result: (urlString: String, remoteID: String, owner: String?)
+            if let current = previous, current.hosting == desired {
+                // 同托管更新；远程已失效（404）则重建，链接会变。
+                if let updated = try await updateRemote(
+                    current, data: built.data) {
+                    result = updated
+                } else {
+                    result = try await createRemote(
+                        hosting: desired, data: built.data)
+                    linkChanged = true
+                }
+            } else {
+                result = try await createRemote(
+                    hosting: desired, data: built.data)
+            }
+            state = OnlineSourceState(
+                hosting: desired,
+                urlString: result.urlString,
+                remoteID: result.remoteID,
+                owner: result.owner,
+                fingerprint: fingerprint,
+                lastSyncAt: Date(),
+                lastError: nil)
+            persistState()
+            SourceStore.shared.mountOnlineSource(
+                urlString: result.urlString,
+                previousURLString: previous?.urlString)
+            var summary = L10n.f(
+                "在线订阅源已%@：导出 %@ 个应用，跳过 %@ 个，其中 %@ 个用派生 Bundle ID。已自动挂载到你的软件源列表，把链接分享给别人即可在 AltStore/SideStore/Getipa 添加订阅。",
+                previous == nil ? L10n.t("生成") : L10n.t("同步"),
+                String(built.exportedCount),
+                String(built.skippedCount),
+                String(built.derivedBundleIDCount))
+            if switched {
+                summary += L10n.t("已切换托管方式，旧链接停止更新，请重新分享新链接（旧 Gist 未自动删除）。")
+            } else if linkChanged {
+                summary += L10n.t("原托管已失效，已重建新链接，请重新分享新链接。")
+            }
+            return summary
+        } catch {
+            if var current = state {
+                current.lastError =
+                    (error as? LocalizedError)?.errorDescription
+                    ?? error.localizedDescription
+                state = current
+                persistState()
+            }
+            throw error
+        }
+    }
+
+    /// 停用：移除挂载并停止同步。远程内容不保证删除
+    /// （免登录托管无删除保证，Gist 不自动删），界面文案明说。
+    func disable() {
+        if let current = state {
+            SourceStore.shared.removeOnlineSource(
+                urlString: current.urlString)
+        }
+        state = nil
+        persistState()
+    }
+
+    // MARK: 远程托管
+
+    private func createRemote(
+        hosting: OnlineSourceHosting, data: Data
+    ) async throws -> (urlString: String, remoteID: String, owner: String?) {
+        switch hosting {
+        case .anonymous:
+            let (body, response) = try await request(
+                method: "POST", urlString: Self.anonymousBase, body: data,
+                headers: ["Content-Type": "application/json"])
+            guard response.statusCode == 200 || response.statusCode == 201
+            else {
+                throw OnlineSourceError.http(
+                    response.statusCode, L10n.t("免登录托管"))
+            }
+            guard let id = Self.anonymousID(
+                locationHeader: response.value(
+                    forHTTPHeaderField: "Location"),
+                body: body) else {
+                throw OnlineSourceError.invalidResponse(L10n.t("免登录托管"))
+            }
+            return (Self.anonymousURL(id: id), id, nil)
+        case .gist:
+            return try await createGist(data: data)
+        }
+    }
+
+    /// 更新已有托管；返回 nil 表示远程已失效（404），调用方重建。
+    private func updateRemote(
+        _ current: OnlineSourceState, data: Data
+    ) async throws -> (urlString: String, remoteID: String, owner: String?)? {
+        switch current.hosting {
+        case .anonymous:
+            let (_, response) = try await request(
+                method: "PUT", urlString: current.urlString, body: data,
+                headers: ["Content-Type": "application/json"])
+            if response.statusCode == 404 { return nil }
+            guard (200...299).contains(response.statusCode) else {
+                throw OnlineSourceError.http(
+                    response.statusCode, L10n.t("免登录托管"))
+            }
+            return (current.urlString, current.remoteID, nil)
+        case .gist:
+            let token = try requireToken()
+            let (_, response) = try await request(
+                method: "PATCH",
+                urlString: "https://api.github.com/gists/\(current.remoteID)",
+                body: gistPayload(data: data),
+                headers: githubHeaders(token: token))
+            if response.statusCode == 404 { return nil }
+            if response.statusCode == 401 {
+                throw OnlineSourceError.tokenInvalid
+            }
+            if response.statusCode == 403 {
+                throw OnlineSourceError.gistScopeMissing
+            }
+            guard (200...299).contains(response.statusCode) else {
+                throw OnlineSourceError.http(
+                    response.statusCode, "GitHub Gist")
+            }
+            return (current.urlString, current.remoteID, current.owner)
+        }
+    }
+
+    private func requireToken() throws -> String {
+        guard let token = AppSettings.shared.token,
+              !token.isEmpty else {
+            throw OnlineSourceError.missingToken
+        }
+        return token
+    }
+
+    private func githubHeaders(token: String) -> [String: String] {
+        ["Authorization": "Bearer \(token)",
+         "Accept": "application/vnd.github+json",
+         "Content-Type": "application/json",
+         "X-GitHub-Api-Version": "2022-11-28"]
+    }
+
+    private func gistPayload(data: Data) -> Data {
+        let content = String(data: data, encoding: .utf8) ?? "{}"
+        let object: [String: Any] = [
+            "description": "Getipa 监控项目在线订阅源",
+            "public": false,
+            "files": [Self.gistFileName: ["content": content]],
+        ]
+        return (try? JSONSerialization.data(withJSONObject: object)) ?? Data()
+    }
+
+    private func createGist(
+        data: Data
+    ) async throws -> (urlString: String, remoteID: String, owner: String?) {
+        let token = try requireToken()
+        // 先校验权限范围：经典 Token 会返回 X-OAuth-Scopes，
+        // 明确不含 gist 时直接给引导，不白发创建请求；
+        // 细粒度 Token 无此头则放行，靠创建结果判定。
+        let (_, userResponse) = try await request(
+            method: "GET", urlString: "https://api.github.com/user",
+            body: nil, headers: githubHeaders(token: token))
+        if userResponse.statusCode == 401 {
+            throw OnlineSourceError.tokenInvalid
+        }
+        if let scopes = userResponse.value(
+            forHTTPHeaderField: "X-OAuth-Scopes"),
+           !scopes.isEmpty, !Self.scopesContainGist(scopes) {
+            throw OnlineSourceError.gistScopeMissing
+        }
+        let (body, response) = try await request(
+            method: "POST", urlString: "https://api.github.com/gists",
+            body: gistPayload(data: data),
+            headers: githubHeaders(token: token))
+        if response.statusCode == 401 {
+            throw OnlineSourceError.tokenInvalid
+        }
+        if response.statusCode == 403 || response.statusCode == 404 {
+            throw OnlineSourceError.gistScopeMissing
+        }
+        guard response.statusCode == 201 else {
+            throw OnlineSourceError.http(response.statusCode, "GitHub Gist")
+        }
+        guard let object = try? JSONSerialization.jsonObject(with: body)
+                as? [String: Any],
+              let id = object["id"] as? String, !id.isEmpty,
+              let owner = (object["owner"] as? [String: Any])?["login"]
+                as? String, !owner.isEmpty else {
+            throw OnlineSourceError.invalidResponse("GitHub Gist")
+        }
+        return (Self.gistRawURL(owner: owner, gistID: id), id, owner)
+    }
+
+    private func request(
+        method: String, urlString: String, body: Data?,
+        headers: [String: String]
+    ) async throws -> (Data, HTTPURLResponse) {
+        guard let url = URL(string: urlString) else {
+            throw OnlineSourceError.network(L10n.t("地址无效"))
+        }
+        var request = URLRequest(url: url)
+        request.httpMethod = method
+        request.httpBody = body
+        request.timeoutInterval = 20
+        request.cachePolicy = .reloadIgnoringLocalCacheData
+        request.setValue("Getipa/1.5.9 (iOS)", forHTTPHeaderField: "User-Agent")
+        for (field, value) in headers {
+            request.setValue(value, forHTTPHeaderField: field)
+        }
+        do {
+            let (data, response) = try await URLSession.shared.data(
+                for: request)
+            guard let http = response as? HTTPURLResponse else {
+                throw OnlineSourceError.network(L10n.t("无 HTTP 响应"))
+            }
+            return (data, http)
+        } catch let error as OnlineSourceError {
+            throw error
+        } catch let error as URLError where error.code == .timedOut {
+            throw OnlineSourceError.network(L10n.t("请求超时"))
+        } catch {
+            throw OnlineSourceError.network(error.localizedDescription)
+        }
     }
 }

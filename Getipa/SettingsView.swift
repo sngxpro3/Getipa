@@ -2,11 +2,14 @@ import SwiftUI
 import UIKit
 import UserNotifications
 import UniformTypeIdentifiers
+import CoreImage.CIFilterBuiltins
 
 struct SettingsView: View {
     @ObservedObject private var settings = AppSettings.shared
     @ObservedObject private var library = LibraryStore.shared
     @ObservedObject private var shortcutCenter = ShortcutCenterStore.shared
+    @ObservedObject private var onlineSource = OnlineSourceManager.shared
+    @State private var showOnlineShare = false
     @State private var tokenInput = ""
     @State private var showClearConfirm = false
     @State private var clearConfirmInput = ""
@@ -35,8 +38,8 @@ struct SettingsView: View {
     @Environment(\.scenePhase) private var scenePhase
 
     static var versionText: String {
-        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.5.8"
-        let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "40"
+        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.5.9"
+        let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "41"
         return "v\(version) (\(build))"
     }
 
@@ -396,6 +399,7 @@ struct SettingsView: View {
                         Label(L10n.t("导出监控为 AltStore 源（JSON）"),
                               systemImage: "square.and.arrow.up.on.square")
                     }
+                    onlineSourceRows
                     Text(L10n.t("备份包含收藏/监控条目、软件源、已屏蔽项目、搜索历史和主要设置（镜像与展示加速、每页条数、发布通道、通知开关、界面语言），不包含 GitHub Token，也不包含已下载的 IPA 文件。导出经分享页保存到「文件」等位置；导入可选合并恢复（保留本地独有条目）或全覆盖恢复（以备份整体替换，本地独有条目会被清掉，Getipa 自身监控保留），旧版（v1/v2）备份也可导入。导入前会自动把当前配置快照到 Documents 以便回滚。软件源、屏蔽与设置导入后即时生效；监控与搜索历史需导入后立即重启 Getipa 生效，重启前不要先下载、收藏或搜索，以免旧状态覆盖导入结果。另外可把监控中的项目导出为 AltStore 标准源文件，分享给 AltStore/SideStore 添加。"))
                         .font(.caption)
                         .foregroundStyle(.secondary)
@@ -409,6 +413,11 @@ struct SettingsView: View {
                     }
                 }) { share in
                     ShareSheet(items: [share.url])
+                }
+                .sheet(isPresented: $showOnlineShare) {
+                    if let state = onlineSource.state {
+                        OnlineSourceShareView(urlString: state.urlString)
+                    }
                 }
                 .fileImporter(isPresented: $showBackupImporter,
                               allowedContentTypes: [.json],
@@ -499,7 +508,10 @@ struct SettingsView: View {
             .frame(maxWidth: .infinity)
             .background(Color(.systemGroupedBackground))
             .navigationTitle(L10n.t("设置"))
-            .onAppear { refreshNotificationAndBackgroundStatus() }
+            .onAppear {
+                refreshNotificationAndBackgroundStatus()
+                Task { await onlineSource.syncIfNeeded() }
+            }
             .onChange(of: scenePhase) { phase in
                 if phase == .active { refreshNotificationAndBackgroundStatus() }
             }
@@ -527,6 +539,108 @@ struct SettingsView: View {
             }
         }
     }
+    // MARK: - 在线订阅源（v1.5.9）
+
+    @ViewBuilder private var onlineSourceRows: some View {
+        if let state = onlineSource.state {
+            HStack {
+                Label(L10n.t("我的在线订阅源"), systemImage: "link.circle.fill")
+                    .foregroundStyle(.green)
+                Spacer()
+                Text(state.hosting == .gist ? "GitHub Gist" : L10n.t("免登录托管"))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            Text(state.urlString)
+                .font(.caption.monospaced())
+                .foregroundStyle(.secondary)
+                .lineLimit(2)
+                .truncationMode(.middle)
+                .textSelection(.enabled)
+            if let lastSyncAt = state.lastSyncAt {
+                Text(L10n.f("上次同步：%@", Format.date(lastSyncAt)))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            if let lastError = state.lastError {
+                Text(L10n.f("上次同步失败：%@", lastError))
+                    .font(.caption)
+                    .foregroundStyle(.orange)
+            }
+            HStack(spacing: 16) {
+                Button {
+                    UIPasteboard.general.string = state.urlString
+                    message = L10n.t("在线订阅链接已复制。")
+                } label: {
+                    Label(L10n.t("复制链接"), systemImage: "doc.on.doc")
+                }
+                Button {
+                    showOnlineShare = true
+                } label: {
+                    Label(L10n.t("分享/二维码"), systemImage: "qrcode")
+                }
+            }
+            .font(.subheadline)
+            Button {
+                runOnlineSourceSync()
+            } label: {
+                if onlineSource.isWorking {
+                    HStack {
+                        ProgressView().controlSize(.small)
+                        Text(L10n.t("正在同步…"))
+                    }
+                } else if onlineSource.hostingMismatch {
+                    Label(L10n.t("切换托管并生成新链接"),
+                          systemImage: "arrow.triangle.2.circlepath")
+                } else {
+                    Label(L10n.t("立即同步在线源"),
+                          systemImage: "arrow.triangle.2.circlepath")
+                }
+            }
+            .disabled(onlineSource.isWorking)
+            Button(role: .destructive) {
+                onlineSource.disable()
+                message = L10n.t("在线订阅源已停用并移除挂载，停止自动同步。远程托管内容不保证删除，已分享的链接仍可能可达且不再更新；Gist 未自动删除，可自行到 GitHub 删除。")
+            } label: {
+                Label(L10n.t("停用在线订阅源"), systemImage: "link.badge.plus")
+            }
+            .disabled(onlineSource.isWorking)
+        } else {
+            Button {
+                runOnlineSourceSync()
+            } label: {
+                if onlineSource.isWorking {
+                    HStack {
+                        ProgressView().controlSize(.small)
+                        Text(L10n.t("正在生成…"))
+                    }
+                } else {
+                    Label(L10n.t("生成在线订阅链接"),
+                          systemImage: "link.circle.fill")
+                }
+            }
+            .disabled(onlineSource.isWorking)
+        }
+        Toggle(L10n.t("使用 GitHub Gist 托管在线源"),
+               isOn: $onlineSource.useGist)
+            .disabled(onlineSource.isWorking)
+        Text(L10n.t("在线订阅：把监控项目生成固定链接，分享给别人即可在 AltStore/SideStore/Getipa 添加订阅，监控变化后自动同步、链接不变，并自动挂载到你的软件源列表。默认免登录一步生成；打开上方开关改用 GitHub Gist（需 Token 带 gist 权限，secret Gist 固定链接）。链接公开可达，知道链接的人能看到源内应用与下载地址；源里只含应用与下载直链，不含 Token 与个人配置，请只分享给信任的人。"))
+            .font(.caption)
+            .foregroundStyle(.secondary)
+    }
+
+    @MainActor
+    private func runOnlineSourceSync() {
+        Task {
+            do {
+                message = try await onlineSource.generateOrSync()
+            } catch {
+                message = (error as? LocalizedError)?.errorDescription
+                    ?? L10n.f("在线源同步失败：%@", error.localizedDescription)
+            }
+        }
+    }
+
     // MARK: - 备份导出 / 导入
 
     @MainActor
@@ -825,6 +939,78 @@ struct SettingsView: View {
             message = success ? L10n.t("二维码已保存到相册，去微信扫一扫识别吧。")
                               : L10n.t("保存失败，请在系统设置中允许 Getipa 添加照片后重试。")
         }
+    }
+}
+
+
+/// 在线订阅链接分享页：二维码 + 复制 + 系统分享。
+private struct OnlineSourceShareView: View {
+    let urlString: String
+    @Environment(\.dismiss) private var dismiss
+    @State private var copied = false
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 18) {
+                if let qr = Self.qrImage(for: urlString) {
+                    Image(uiImage: qr)
+                        .interpolation(.none)
+                        .resizable()
+                        .scaledToFit()
+                        .frame(width: 240, height: 240)
+                        .padding(16)
+                        .background(Color.white)
+                        .clipShape(RoundedRectangle(
+                            cornerRadius: 16, style: .continuous))
+                }
+                Text(urlString)
+                    .font(.caption.monospaced())
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .textSelection(.enabled)
+                Text(L10n.t("对方在 AltStore/SideStore/Getipa 里添加这个源地址，即可订阅你监控中的应用；内容会自动同步，链接不变。"))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                HStack(spacing: 16) {
+                    Button {
+                        UIPasteboard.general.string = urlString
+                        copied = true
+                    } label: {
+                        Label(copied ? L10n.t("已复制") : L10n.t("复制链接"),
+                              systemImage: "doc.on.doc")
+                    }
+                    .buttonStyle(.borderedProminent)
+                    if let url = URL(string: urlString) {
+                        ShareLink(item: url) {
+                            Label(L10n.t("分享"), systemImage: "square.and.arrow.up")
+                        }
+                        .buttonStyle(.bordered)
+                    }
+                }
+                Spacer()
+            }
+            .padding()
+            .navigationTitle(L10n.t("在线订阅源"))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(L10n.t("完成")) { dismiss() }
+                }
+            }
+        }
+    }
+
+    private static func qrImage(for string: String) -> UIImage? {
+        let filter = CIFilter.qrCodeGenerator()
+        filter.message = Data(string.utf8)
+        filter.correctionLevel = "M"
+        guard let output = filter.outputImage else { return nil }
+        let scaled = output.transformed(
+            by: CGAffineTransform(scaleX: 12, y: 12))
+        guard let cgImage = CIContext().createCGImage(
+            scaled, from: scaled.extent) else { return nil }
+        return UIImage(cgImage: cgImage)
     }
 }
 

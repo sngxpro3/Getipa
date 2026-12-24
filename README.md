@@ -15,7 +15,7 @@
 [![License](https://img.shields.io/badge/License-Apache--2.0-blue?style=for-the-badge)](https://github.com/sngxpro3/Getipa)
 [![Stars](https://img.shields.io/github/stars/sngxpro3/Getipa?style=for-the-badge&color=f59e0b)](https://github.com/sngxpro3/Getipa/stargazers)
 
-当前版本 **v1.5.8 (40)** · 开发者 **公众号少年歌行pro**
+当前版本 **v1.5.9 (41)** · 开发者 **公众号少年歌行pro**
 
 > 📢 **欢迎加入少年歌行 Telegram 频道：[@sngxpost](https://t.me/sngxpost)**
 > 频道持续更新 iOS 开源项目、IPA 分享、工具资讯与教程，Getipa 新版本第一时间发布。
@@ -59,6 +59,7 @@
 | ⚡ | **快捷指令中心** | iCloud 卡片一键添加 |
 | 💾 | **配置备份** | 导出/导入 JSON，合并或全覆盖恢复，导入前自动快照 |
 | 📤 | **AltStore 源导出** | 监控项目一键生成 AltStore 标准源文件 |
+| 🔗 | **在线订阅源** | 一键生成固定订阅链接，自动同步，免登录/Gist 双托管 |
 
 ---
 
@@ -138,6 +139,7 @@
 - 🧪 含预发布开关
 - 💾 **备份与恢复**：配置导出为 JSON（收藏/监控、软件源、屏蔽、搜索历史与主要设置，不含 GitHub Token 与已下载 IPA）；导入可选合并恢复（保留本地独有条目）或全覆盖恢复（以备份整体替换，Getipa 自身监控保留），导入前自动把当前配置快照到 Documents 以便回滚，旧版 v1/v2 备份也可导入
 - 📤 **导出监控为 AltStore 源**：实际监控中的项目生成 AltStore/SideStore 标准源 JSON（源条目用真实 Bundle ID，GitHub 条目无真实 Bundle ID 时用派生标识并计数告知；无可用直链或直链已过期的跳过计数），经分享页保存后在 AltStore/SideStore 里添加
+- 🔗 **在线订阅源**：一键把监控项目生成固定订阅链接（默认免登录托管一步生成；设置里可改用 GitHub Gist，secret Gist 固定 raw 链接，需 Token 带 gist 权限），分享给别人即可在 AltStore/SideStore/Getipa 添加订阅；监控变化后内容指纹判定自动同步、链接不变，并自动挂载到自己的软件源列表；附二维码/复制/分享。链接公开可达，源里只含应用与下载直链，不含 Token 与个人配置
 - 🗑️ 存储管理（清空需输入「确认清空」）
 
 > 🎨 **界面**：彩色卡片 · 渐变 · 头像 · 星标 · 语言色点 · 版本徽章
@@ -361,6 +363,13 @@ Getipa 通过 `LSApplicationQueriesSchemes`（含 `loadcontroller`）检测 LCSi
 ## 📝 更新日志
 
 > 维护约定：每个版本发布时在此逐项详细记录新增功能与优化（中文条目、写清用户可见的变化），便于转发与抄录；新版本条目加在最上方，历史条目不删改。
+
+### v1.5.9 (41)
+
+- 🔗 **在线订阅源**：设置 → 备份与恢复新增「生成在线订阅链接」，把实际监控中的项目托管成固定订阅链接，分享给别人即可在 AltStore/SideStore/Getipa 添加订阅；生成后自动挂载到自己的软件源列表（标记「我的在线源」），附复制、系统分享与二维码
+- ☁️ **双托管**：默认免登录一步生成（第三方免费托管，失效时自动重建并明确提示换链接）；设置开关可改用 GitHub Gist（复用钥匙串 Token 并校验 gist 权限，secret Gist 固定 raw 链接，旧 Gist 不自动删除）。切换托管生成新链接并提示旧链接停止更新
+- 🔄 **自动同步**：App 回前台、进设置页时按内容指纹判定同步，内容未变不上传，失败在状态行标示原因可重试；也可手动立即同步。无可导出项目时明确提示且不覆盖已有在线源
+- 🔒 **隐私边界**：在线源只含应用与下载直链，不含 GitHub Token 与个人配置，在线状态不进配置备份；链接公开可达，请只分享给信任的人。本地导出 AltStore 源文件保留不变
 
 ### v1.5.8 (40)
 

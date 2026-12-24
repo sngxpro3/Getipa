@@ -15,7 +15,7 @@ Browse open-source GitHub projects that ship IPA assets · Download locally · H
 [![License](https://img.shields.io/badge/License-Apache--2.0-blue?style=for-the-badge)](https://github.com/sngxpro3/Getipa)
 [![Stars](https://img.shields.io/github/stars/sngxpro3/Getipa?style=for-the-badge&color=f59e0b)](https://github.com/sngxpro3/Getipa/stargazers)
 
-Current version **v1.5.8 (40)** · Developer: **少年歌行pro** (WeChat official account)
+Current version **v1.5.9 (41)** · Developer: **少年歌行pro** (WeChat official account)
 
 > 📢 **Join the Telegram channel: [@sngxpost](https://t.me/sngxpost)**
 > New IPAs, tools and tutorials; Getipa releases are announced there first.
@@ -39,6 +39,7 @@ Current version **v1.5.8 (40)** · Developer: **少年歌行pro** (WeChat offici
 | 🌐 | **Languages** | Simplified Chinese / Traditional Chinese / English, follows system by default |
 | 💾 | **Config backup** | Export/import JSON, merge or overwrite restore, auto-snapshot before import |
 | 📤 | **AltStore source export** | Turn monitored projects into a standard AltStore source file |
+| 🔗 | **Online source** | One-tap fixed subscription link, auto-sync, no-login/Gist hosting |
 
 - 🌐 **Languages** (v1.5.7): Simplified Chinese / Traditional Chinese / English, follows the system language by default; switch manually in Settings → Language, applies immediately. Main UI, store, detail, downloads, favourites/monitoring, search and core settings are covered; recommendation notes, source content and notifications are not translated yet. Japanese / Korean may be added later if needed.
 - ⭐ **Picks cache** (v1.5.7): the full picks list is cached on disk — the page opens instantly from cache and updates silently in the background; pull to force a refresh; offline or rate-limited, the cached list stays.
@@ -52,6 +53,13 @@ Current version **v1.5.8 (40)** · Developer: **少年歌行pro** (WeChat offici
 5. Getipa ships as an unsigned IPA; sign it with LCSign or a similar tool using your own developer certificate before installing. Minimum iOS 16.
 
 ## 📝 Changelog
+
+### v1.5.9 (41)
+
+- 🔗 **Online subscription source**: Settings → Backup & Restore gains "Create Online Subscription Link", hosting actively monitored projects at a fixed subscription link others can add in AltStore/SideStore/Getipa. It is mounted into your own source list automatically, with copy, share, and QR code
+- ☁️ **Two hosting options**: no-login one-tap hosting by default (third-party free hosting; if it expires, a new link is created with a clear notice to re-share), or GitHub Gist via a Settings switch (reuses your keychain Token, checks the gist scope, secret Gist with a fixed raw link; old Gists are not deleted automatically). Switching hosting creates a new link and warns that the old one stops updating
+- 🔄 **Auto-sync**: on returning to the foreground or opening Settings, content-fingerprint checks upload only when something changed; failures are shown in the status row with retry, and manual sync is available. With nothing exportable, the existing online source is left untouched
+- 🔒 **Privacy**: the online source contains only apps and direct download links — no GitHub Token or personal settings — and its state is not part of config backups. The link is publicly reachable, so share it only with people you trust. Local AltStore source file export is unchanged
 
 ### v1.5.8 (40)
 

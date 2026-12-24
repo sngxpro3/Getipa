@@ -636,4 +636,72 @@ final class GetipaTests: XCTestCase {
             AltSourceExporter.derivedBundleIdentifier(owner: "", repo: ""),
             "com.getipa.app.app")
     }
+
+    // MARK: 在线订阅源（v1.5.9）
+
+    func testOnlineSourceFingerprintStableAndSensitive() {
+        let a = OnlineSourceManager.fingerprint(of: Data("{\"a\":1}".utf8))
+        let b = OnlineSourceManager.fingerprint(of: Data("{\"a\":1}".utf8))
+        let c = OnlineSourceManager.fingerprint(of: Data("{\"a\":2}".utf8))
+        XCTAssertEqual(a, b)
+        XCTAssertNotEqual(a, c)
+        XCTAssertEqual(a.count, 64)
+    }
+
+    func testOnlineSourceGistRawURL() {
+        XCTAssertEqual(
+            OnlineSourceManager.gistRawURL(owner: "sngxpro3", gistID: "abc123"),
+            "https://gist.githubusercontent.com/sngxpro3/abc123/raw/getipa-source.json")
+    }
+
+    func testOnlineSourceAnonymousIDParsing() {
+        XCTAssertEqual(
+            OnlineSourceManager.anonymousID(
+                locationHeader: "https://superjsonblob.com/api/jsonBlob/xyz789",
+                body: Data()),
+            "xyz789")
+        XCTAssertEqual(
+            OnlineSourceManager.anonymousID(
+                locationHeader: nil,
+                body: Data("{\"id\":\"id42\"}".utf8)),
+            "id42")
+        XCTAssertEqual(
+            OnlineSourceManager.anonymousID(
+                locationHeader: nil,
+                body: Data("{\"_id\":123}".utf8)),
+            "123")
+        XCTAssertNil(OnlineSourceManager.anonymousID(
+            locationHeader: "https://superjsonblob.com/api/jsonBlob",
+            body: Data("{}".utf8)))
+        XCTAssertEqual(
+            OnlineSourceManager.anonymousURL(id: "xyz789"),
+            "https://superjsonblob.com/api/jsonBlob/xyz789")
+    }
+
+    func testOnlineSourceScopesContainGist() {
+        XCTAssertTrue(OnlineSourceManager.scopesContainGist("repo, gist"))
+        XCTAssertTrue(OnlineSourceManager.scopesContainGist("gist"))
+        XCTAssertFalse(OnlineSourceManager.scopesContainGist("repo, read:user"))
+        XCTAssertFalse(OnlineSourceManager.scopesContainGist(nil))
+        XCTAssertFalse(OnlineSourceManager.scopesContainGist(""))
+    }
+
+    func testOnlineSourceStateCodableRoundTrip() throws {
+        let state = OnlineSourceState(
+            hosting: .gist,
+            urlString: "https://gist.githubusercontent.com/o/1/raw/getipa-source.json",
+            remoteID: "1", owner: "o", fingerprint: "abc",
+            lastSyncAt: Date(timeIntervalSince1970: 1_800_000_000),
+            lastError: nil)
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        let decoded = try decoder.decode(
+            OnlineSourceState.self, from: encoder.encode(state))
+        XCTAssertEqual(decoded.hosting, .gist)
+        XCTAssertEqual(decoded.urlString, state.urlString)
+        XCTAssertEqual(decoded.fingerprint, "abc")
+        XCTAssertEqual(decoded.lastSyncAt, state.lastSyncAt)
+    }
 }

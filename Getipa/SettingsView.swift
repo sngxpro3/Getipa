@@ -19,8 +19,10 @@ struct SettingsView: View {
         AdaptiveLayout.isWide(horizontal: horizontalSizeClass,
                               vertical: verticalSizeClass)
     }
-    // 备份导出/导入
-    @State private var backupShareItem: ShareItem?
+    // 备份导出/导入、AltStore 源导出（共用一个分享页状态，避免多 sheet 冲突）
+    @State private var shareItem: ShareItem?
+    /// 分享页关闭后要汇报的结果（Alt 导出计数），关闭时弹提示。
+    @State private var shareDismissMessage: String?
     @State private var showBackupImporter = false
     @State private var pendingImport: PendingBackupImport?
     // 镜像测速
@@ -33,8 +35,8 @@ struct SettingsView: View {
     @Environment(\.scenePhase) private var scenePhase
 
     static var versionText: String {
-        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.5.7"
-        let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "19"
+        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.5.8"
+        let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "40"
         return "v\(version) (\(build))"
     }
 
@@ -388,13 +390,24 @@ struct SettingsView: View {
                         Label(L10n.t("导入备份（JSON）"), systemImage: "square.and.arrow.down")
                     }
                     .disabled(library.isCheckingUpdates)
-                    Text(L10n.t("备份包含收藏/监控条目、软件源、已屏蔽项目、搜索历史和主要设置（镜像开关与前缀、每页条数、预发布、下载完成提醒），不包含 GitHub Token，也不包含已下载的 IPA 文件。导出经分享页保存到「文件」等位置；导入按条目合并恢复（同项目/同软件源以导入为准，设置直接覆盖），不会清空本地现有数据，旧版（v1）备份也可导入。软件源、屏蔽与设置导入后即时生效；监控与搜索历史需导入后立即重启 Getipa 生效，重启前不要先下载、收藏或搜索，以免旧状态覆盖导入结果。"))
+                    Button {
+                        exportAltSource()
+                    } label: {
+                        Label(L10n.t("导出监控为 AltStore 源（JSON）"),
+                              systemImage: "square.and.arrow.up.on.square")
+                    }
+                    Text(L10n.t("备份包含收藏/监控条目、软件源、已屏蔽项目、搜索历史和主要设置（镜像与展示加速、每页条数、发布通道、通知开关、界面语言），不包含 GitHub Token，也不包含已下载的 IPA 文件。导出经分享页保存到「文件」等位置；导入可选合并恢复（保留本地独有条目）或全覆盖恢复（以备份整体替换，本地独有条目会被清掉，Getipa 自身监控保留），旧版（v1/v2）备份也可导入。导入前会自动把当前配置快照到 Documents 以便回滚。软件源、屏蔽与设置导入后即时生效；监控与搜索历史需导入后立即重启 Getipa 生效，重启前不要先下载、收藏或搜索，以免旧状态覆盖导入结果。另外可把监控中的项目导出为 AltStore 标准源文件，分享给 AltStore/SideStore 添加。"))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
                 // 分享页 / 文件选择 / 导入确认挂在备份区上，
                 // 避免与根视图已有的两个 alert 叠在同一层互相干扰。
-                .sheet(item: $backupShareItem) { share in
+                .sheet(item: $shareItem, onDismiss: {
+                    if let summary = shareDismissMessage {
+                        shareDismissMessage = nil
+                        message = summary
+                    }
+                }) { share in
                     ShareSheet(items: [share.url])
                 }
                 .fileImporter(isPresented: $showBackupImporter,
@@ -408,7 +421,11 @@ struct SettingsView: View {
                 ), presenting: pendingImport) { pending in
                     Button(L10n.t("合并恢复")) {
                         pendingImport = nil
-                        applyPendingImport(pending)
+                        applyPendingImport(pending, mode: .merge)
+                    }
+                    Button(L10n.t("全覆盖恢复"), role: .destructive) {
+                        pendingImport = nil
+                        applyPendingImport(pending, mode: .overwrite)
                     }
                     Button(L10n.t("取消"), role: .cancel) { pendingImport = nil }
                 } message: { pending in
@@ -517,7 +534,27 @@ struct SettingsView: View {
         do {
             let url = try BackupManager.exportToTempFile(
                 settings: settings, library: library)
-            backupShareItem = ShareItem(url: url)
+            shareDismissMessage = nil
+            shareItem = ShareItem(url: url)
+        } catch {
+            message = (error as? LocalizedError)?.errorDescription
+                ?? L10n.f("导出失败：%@", String(describing: error.localizedDescription))
+        }
+    }
+
+    /// 导出监控项目为 AltStore 源：生成文件经分享页保存，
+    /// 关闭分享页后汇报导出/跳过/派生 Bundle ID 计数；
+    /// 无可导出项目时直接提示，不生成空文件。
+    @MainActor
+    private func exportAltSource() {
+        do {
+            let result = try AltSourceExporter.exportToTempFile(library: library)
+            shareDismissMessage = L10n.f(
+                "AltStore 源已生成：导出 %@ 个应用，跳过 %@ 个（无可用直链、直链已过期或 Bundle ID 重复），其中 %@ 个无真实 Bundle ID、已用派生标识。把导出的文件分享或保存后，在 AltStore/SideStore 里添加该源即可。",
+                String(describing: result.exportedCount),
+                String(describing: result.skippedCount),
+                String(describing: result.derivedBundleIDCount))
+            shareItem = ShareItem(url: result.url)
         } catch {
             message = (error as? LocalizedError)?.errorDescription
                 ?? L10n.f("导出失败：%@", String(describing: error.localizedDescription))
@@ -561,21 +598,23 @@ struct SettingsView: View {
         if let exportedAt = backup.exportedAt {
             lines.append(L10n.f("导出时间：%@", String(describing: Format.date(exportedAt))))
         }
-        lines.append(L10n.f("将合并恢复：监控/收藏 %@ 条、", String(describing: backup.trackedItems.count))
+        lines.append(L10n.f("备份内容：监控/收藏 %@ 条、", String(describing: backup.trackedItems.count))
             + L10n.f("软件源 %@ 个、", String(describing: backup.softwareSources.count))
             + L10n.f("屏蔽 %@ 条、", String(describing: backup.blockedRepos.count))
             + L10n.f("搜索历史 %@ 条，", String(describing: backup.searchHistory.count))
             + L10n.t("主要设置将被覆盖（GitHub Token 不受影响）。"))
-        lines.append(L10n.t("同项目/同软件源以导入内容为准，本地独有条目保留，不会清空现有数据。")
+        lines.append(L10n.t("点「合并恢复」保留本地独有条目；点「全覆盖恢复」以备份整体替换监控、软件源、屏蔽、搜索历史与设置（本地独有条目会被清掉，Getipa 自身监控保留）。两种方式导入前都会自动把当前配置快照到 Documents，可用快照文件恢复。")
             + L10n.t("软件源即时生效；导入后请立即重启 Getipa 使监控与搜索历史生效。"))
         return lines.joined(separator: "\n")
     }
 
     @MainActor
-    private func applyPendingImport(_ pending: PendingBackupImport) {
+    private func applyPendingImport(_ pending: PendingBackupImport,
+                                    mode: BackupImportMode) {
         do {
             let summary = try BackupManager.apply(
-                pending.backup, settings: settings, library: library)
+                pending.backup, mode: mode,
+                settings: settings, library: library)
             message = summary
                 + L10n.t("\n\n请立即重启 Getipa（从后台划掉后重新打开）使监控与搜索历史生效；")
                 + L10n.t("重启前不要先下载、收藏或搜索，以免旧状态覆盖导入结果。")
@@ -790,7 +829,7 @@ struct SettingsView: View {
 }
 
 
-/// 已解析校验、等待用户确认合并恢复的备份。
+/// 已解析校验、等待用户确认合并/全覆盖恢复的备份。
 private struct PendingBackupImport {
     let backup: GetipaBackup
     let fileName: String

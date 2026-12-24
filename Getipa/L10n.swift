@@ -4,7 +4,7 @@ import Foundation
 /// 参考 soci-art/3uFPSync-iOS 的 L10n 方案：单文件字典、简中原文作 key、
 /// 缺失回退英文、再回退原文；不用 .lproj/xcstrings，不动工程结构。
 /// 默认跟随系统，设置里可手动选（UserDefaults key: appLanguage）。
-/// 第二批补日语/韩语时只加字典条目与 supported 选项。
+/// 日语/韩语后续视需求再补，届时只加字典条目与 supported 选项。
 enum L10n {
     struct Option { let code: String; let name: String }
 
@@ -343,9 +343,12 @@ enum L10n {
             "备份与恢复": "備份與還原",
             "导出备份（JSON）": "匯出備份（JSON）",
             "导入备份（JSON）": "匯入備份（JSON）",
-            "备份包含收藏/监控条目、软件源、已屏蔽项目、搜索历史和主要设置（镜像开关与前缀、每页条数、预发布、下载完成提醒），不包含 GitHub Token，也不包含已下载的 IPA 文件。导出经分享页保存到「文件」等位置；导入按条目合并恢复（同项目/同软件源以导入为准，设置直接覆盖），不会清空本地现有数据，旧版（v1）备份也可导入。软件源、屏蔽与设置导入后即时生效；监控与搜索历史需导入后立即重启 Getipa 生效，重启前不要先下载、收藏或搜索，以免旧状态覆盖导入结果。": "備份包含收藏/監控項目、軟體源、已封鎖專案、搜尋歷史和主要設定（鏡像開關與前綴、每頁條數、預發行、下載完成提醒），不包含 GitHub Token，也不包含已下載的 IPA 檔案。匯出經分享頁儲存到「檔案」等位置；匯入按項目合併還原（同專案/同軟體源以匯入為準，設定直接覆蓋），不會清空本地現有資料，舊版（v1）備份也可匯入。軟體源、封鎖與設定匯入後即時生效；監控與搜尋歷史需匯入後立即重新啟動 Getipa 生效，重新啟動前不要先下載、收藏或搜尋，以免舊狀態覆蓋匯入結果。",
+            "备份包含收藏/监控条目、软件源、已屏蔽项目、搜索历史和主要设置（镜像与展示加速、每页条数、发布通道、通知开关、界面语言），不包含 GitHub Token，也不包含已下载的 IPA 文件。导出经分享页保存到「文件」等位置；导入可选合并恢复（保留本地独有条目）或全覆盖恢复（以备份整体替换，本地独有条目会被清掉，Getipa 自身监控保留），旧版（v1/v2）备份也可导入。导入前会自动把当前配置快照到 Documents 以便回滚。软件源、屏蔽与设置导入后即时生效；监控与搜索历史需导入后立即重启 Getipa 生效，重启前不要先下载、收藏或搜索，以免旧状态覆盖导入结果。另外可把监控中的项目导出为 AltStore 标准源文件，分享给 AltStore/SideStore 添加。": "備份包含收藏/監控項目、軟體源、已封鎖專案、搜尋歷史和主要設定（鏡像與展示加速、每頁條數、發行通道、通知開關、介面語言），不包含 GitHub Token，也不包含已下載的 IPA 檔案。匯出經分享頁儲存到「檔案」等位置；匯入可選合併還原（保留本地獨有項目）或全覆蓋還原（以備份整體替換，本地獨有項目會被清掉，Getipa 自身監控保留），舊版（v1/v2）備份也可匯入。匯入前會自動把目前設定快照到 Documents 以便還原。軟體源、封鎖與設定匯入後即時生效；監控與搜尋歷史需匯入後立即重新啟動 Getipa 生效，重新啟動前不要先下載、收藏或搜尋，以免舊狀態覆蓋匯入結果。另外可把監控中的專案匯出為 AltStore 標準源檔案，分享給 AltStore/SideStore 新增。",
             "导入备份？": "匯入備份？",
             "合并恢复": "合併還原",
+            "全覆盖恢复": "全覆蓋還原",
+            "导出监控为 AltStore 源（JSON）": "匯出監控為 AltStore 源（JSON）",
+            "AltStore 源已生成：导出 %@ 个应用，跳过 %@ 个（无可用直链、直链已过期或 Bundle ID 重复），其中 %@ 个无真实 Bundle ID、已用派生标识。把导出的文件分享或保存后，在 AltStore/SideStore 里添加该源即可。": "AltStore 源已產生：匯出 %@ 個 App，跳過 %@ 個（無可用直鏈、直鏈已過期或 Bundle ID 重複），其中 %@ 個無真實 Bundle ID、已用派生識別碼。把匯出的檔案分享或儲存後，在 AltStore/SideStore 裡新增該源即可。",
             "快捷指令与链接": "捷徑與連結",
             "快捷指令中心": "捷徑中心",
             "快捷指令与 URL Scheme 说明": "捷徑與 URL Scheme 說明",
@@ -370,12 +373,12 @@ enum L10n {
             "读取备份文件失败：%@": "讀取備份檔案失敗：%@",
             "文件：%@": "檔案：%@",
             "导出时间：%@": "匯出時間：%@",
-            "将合并恢复：监控/收藏 %@ 条、": "將合併還原：監控/收藏 %@ 條、",
+            "备份内容：监控/收藏 %@ 条、": "備份內容：監控/收藏 %@ 條、",
             "软件源 %@ 个、": "軟體源 %@ 個、",
             "屏蔽 %@ 条、": "封鎖 %@ 條、",
             "搜索历史 %@ 条，": "搜尋歷史 %@ 條，",
             "主要设置将被覆盖（GitHub Token 不受影响）。": "主要設定將被覆蓋（GitHub Token 不受影響）。",
-            "同项目/同软件源以导入内容为准，本地独有条目保留，不会清空现有数据。": "同專案/同軟體源以匯入內容為準，本地獨有項目保留，不會清空現有資料。",
+            "点「合并恢复」保留本地独有条目；点「全覆盖恢复」以备份整体替换监控、软件源、屏蔽、搜索历史与设置（本地独有条目会被清掉，Getipa 自身监控保留）。两种方式导入前都会自动把当前配置快照到 Documents，可用快照文件恢复。": "點「合併還原」保留本地獨有項目；點「全覆蓋還原」以備份整體替換監控、軟體源、封鎖、搜尋歷史與設定（本地獨有項目會被清掉，Getipa 自身監控保留）。兩種方式匯入前都會自動把目前設定快照到 Documents，可用快照檔案還原。",
             "软件源即时生效；导入后请立即重启 Getipa 使监控与搜索历史生效。": "軟體源即時生效；匯入後請立即重新啟動 Getipa 使監控與搜尋歷史生效。",
             "\n\n请立即重启 Getipa（从后台划掉后重新打开）使监控与搜索历史生效；": "\n\n請立即重新啟動 Getipa（從背景滑掉後重新開啟）使監控與搜尋歷史生效；",
             "重启前不要先下载、收藏或搜索，以免旧状态覆盖导入结果。": "重新啟動前不要先下載、收藏或搜尋，以免舊狀態覆蓋匯入結果。",
@@ -751,9 +754,12 @@ enum L10n {
             "备份与恢复": "Backup & Restore",
             "导出备份（JSON）": "Export Backup (JSON)",
             "导入备份（JSON）": "Import Backup (JSON)",
-            "备份包含收藏/监控条目、软件源、已屏蔽项目、搜索历史和主要设置（镜像开关与前缀、每页条数、预发布、下载完成提醒），不包含 GitHub Token，也不包含已下载的 IPA 文件。导出经分享页保存到「文件」等位置；导入按条目合并恢复（同项目/同软件源以导入为准，设置直接覆盖），不会清空本地现有数据，旧版（v1）备份也可导入。软件源、屏蔽与设置导入后即时生效；监控与搜索历史需导入后立即重启 Getipa 生效，重启前不要先下载、收藏或搜索，以免旧状态覆盖导入结果。": "The backup includes favorited/monitored entries, software sources, blocked projects, search history, and main settings (mirror toggle and prefix, items per page, pre-releases, download complete alert). It does not include your GitHub Token or downloaded IPA files. Export saves via the share sheet to Files or another location; import merges and restores by entry (for the same project/source, the imported version wins, and settings are overwritten directly) without clearing existing local data, and older (v1) backups can also be imported. Software sources, blocked projects, and settings take effect immediately after import; monitoring and search history require restarting Getipa right after import to take effect. Before restarting, don't download, favorite, or search, or the old state may overwrite the imported results.",
+            "备份包含收藏/监控条目、软件源、已屏蔽项目、搜索历史和主要设置（镜像与展示加速、每页条数、发布通道、通知开关、界面语言），不包含 GitHub Token，也不包含已下载的 IPA 文件。导出经分享页保存到「文件」等位置；导入可选合并恢复（保留本地独有条目）或全覆盖恢复（以备份整体替换，本地独有条目会被清掉，Getipa 自身监控保留），旧版（v1/v2）备份也可导入。导入前会自动把当前配置快照到 Documents 以便回滚。软件源、屏蔽与设置导入后即时生效；监控与搜索历史需导入后立即重启 Getipa 生效，重启前不要先下载、收藏或搜索，以免旧状态覆盖导入结果。另外可把监控中的项目导出为 AltStore 标准源文件，分享给 AltStore/SideStore 添加。": "The backup includes favorited/monitored entries, software sources, blocked projects, search history, and main settings (mirror and display acceleration, items per page, release channel, notification toggles, interface language). It does not include your GitHub Token or downloaded IPA files. Export saves via the share sheet to Files or another location; import can merge and restore (keeping local-only entries) or overwrite and restore (replacing everything with the backup, clearing local-only entries while keeping Getipa's own monitoring), and older (v1/v2) backups can also be imported. Before importing, your current configuration is automatically snapshotted to Documents for rollback. Software sources, blocked projects, and settings take effect immediately after import; monitoring and search history require restarting Getipa right after import. Before restarting, don't download, favorite, or search, or the old state may overwrite the imported results. You can also export monitored projects as a standard AltStore source file to share with AltStore/SideStore.",
             "导入备份？": "Import Backup?",
             "合并恢复": "Merge & Restore",
+            "全覆盖恢复": "Overwrite & Restore",
+            "导出监控为 AltStore 源（JSON）": "Export Monitored as AltStore Source (JSON)",
+            "AltStore 源已生成：导出 %@ 个应用，跳过 %@ 个（无可用直链、直链已过期或 Bundle ID 重复），其中 %@ 个无真实 Bundle ID、已用派生标识。把导出的文件分享或保存后，在 AltStore/SideStore 里添加该源即可。": "AltStore source generated: exported %@ apps, skipped %@ (no usable direct link, expired link, or duplicate Bundle ID), %@ of them without a real Bundle ID and using a derived identifier. Share or save the exported file, then add the source in AltStore/SideStore.",
             "快捷指令与链接": "Shortcuts & Links",
             "快捷指令中心": "Shortcut Center",
             "快捷指令与 URL Scheme 说明": "Shortcuts & URL Scheme Guide",
@@ -778,12 +784,12 @@ enum L10n {
             "读取备份文件失败：%@": "Failed to read backup file: %@",
             "文件：%@": "File: %@",
             "导出时间：%@": "Exported: %@",
-            "将合并恢复：监控/收藏 %@ 条、": "Will merge and restore: %@ monitored/favorited entries, ",
+            "备份内容：监控/收藏 %@ 条、": "Backup contents: %@ monitored/favorited entries, ",
             "软件源 %@ 个、": "%@ software sources, ",
             "屏蔽 %@ 条、": "%@ blocked entries, ",
             "搜索历史 %@ 条，": "%@ search history entries, ",
             "主要设置将被覆盖（GitHub Token 不受影响）。": "Main settings will be overwritten (your GitHub Token is not affected).",
-            "同项目/同软件源以导入内容为准，本地独有条目保留，不会清空现有数据。": "For the same project/source, the imported content wins; local-only entries are kept, and existing data won't be cleared.",
+            "点「合并恢复」保留本地独有条目；点「全覆盖恢复」以备份整体替换监控、软件源、屏蔽、搜索历史与设置（本地独有条目会被清掉，Getipa 自身监控保留）。两种方式导入前都会自动把当前配置快照到 Documents，可用快照文件恢复。": "Tap Merge & Restore to keep local-only entries; tap Overwrite & Restore to replace monitoring, software sources, blocked projects, search history, and settings with the backup (local-only entries are cleared, while Getipa's own monitoring is kept). Either way, your current configuration is snapshotted to Documents before importing, and you can restore from that snapshot file.",
             "软件源即时生效；导入后请立即重启 Getipa 使监控与搜索历史生效。": "Software sources take effect immediately; please restart Getipa right after import for monitoring and search history to take effect.",
             "\n\n请立即重启 Getipa（从后台划掉后重新打开）使监控与搜索历史生效；": "\n\nPlease restart Getipa now (swipe it away from the background and reopen it) for monitoring and search history to take effect;",
             "重启前不要先下载、收藏或搜索，以免旧状态覆盖导入结果。": "Before restarting, don't download, favorite, or search, or the old state may overwrite the imported results.",

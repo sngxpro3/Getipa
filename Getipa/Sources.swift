@@ -757,7 +757,7 @@ enum SourceLink {
 // MARK: - 源服务（预览 / 刷新 / 指纹）
 
 enum SourceService {
-    private static let userAgent = "Getipa/1.5.7 (iOS)"
+    private static let userAgent = "Getipa/1.5.8 (iOS)"
     private static let maxResponseBytes = 5 * 1024 * 1024
     private static let maxWebApps = 50
     private static let headConcurrency = 4
@@ -1782,6 +1782,15 @@ final class SourceStore: ObservableObject {
         for source in incoming {
             LibraryStore.shared.migrateTrackedToCustomSource(source)
         }
+    }
+
+    /// 全覆盖导入（v1.5.8）：整体替换软件源列表，同 id 只留第一条，
+    /// 空数组即清空。不做收藏/监控迁移——全覆盖的监控条目同出自
+    /// 同一份备份、与源列表本就一致，迁移反而可能把内存旧状态写回。
+    func replaceSources(_ incoming: [SoftwareSource]) {
+        var seen = Set<String>()
+        sources = incoming.filter { seen.insert($0.id).inserted }
+        persist()
     }
 
     // MARK: 持久化

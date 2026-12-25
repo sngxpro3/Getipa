@@ -98,6 +98,20 @@
       "note": "iPhone 虚拟定位工具，支持外设硬件定位，位置随心切换。",
       "category": "虚拟定位",
       "order": 14
+    },
+    {
+      "owner": "zylovehh",
+      "repo": "win97",
+      "note": "壁纸匣：iPhone/iPad 交互壁纸安装器，目录 200+ 张动态交互壁纸一键安装，支持上滑跟手、深景陀螺仪、系统原生壁纸；未签名 IPA，自备证书签名。",
+      "category": "系统美化",
+      "order": 15
+    },
+    {
+      "owner": "zylovehh",
+      "repo": "tendies-editor-ipad",
+      "note": "壁纸坊：iPhone/iPad 交互壁纸编辑器，图层动画、深景切层、特效一键做动态壁纸并导出 .tendies；未签名 IPA，自备证书签名。",
+      "category": "系统美化",
+      "order": 16
     }
   ]
 }
